@@ -81,7 +81,7 @@ final class AskArahTests: XCTestCase {
             entryReferences: [:], progressSnapshots: [:], events: [], today: monday,
             hasPendingMorningDrafts: false, hasPendingJournalDrafts: false, hasPendingLibraryDrafts: false
         )
-        let ans = AskArahEngine.answer(query: wkQuery, submittedQuestion: "What are my priorities this week?", input: input, calendar: cal)
+        let ans = AskArahEngine.answer(query: wkQuery, rawSubmittedInput: "What are my priorities this week?", input: input, calendar: cal)
         XCTAssertEqual(ans.sections.first { $0.id == "priorities" }?.items.map(\.title), ["Wed executive pitch"])
         XCTAssertEqual(ans.headline, "Priorities")
     }
@@ -104,7 +104,7 @@ final class AskArahTests: XCTestCase {
         guard case .resolved(let q) = AskParser.parse("Summarize my week for Medco", today: monday, calendar: cal) else {
             return XCTFail("Expected resolved summary query")
         }
-        let ans = AskArahEngine.answer(query: q, submittedQuestion: "Summarize my week for Medco", input: input, calendar: cal)
+        let ans = AskArahEngine.answer(query: q, rawSubmittedInput: "Summarize my week for Medco", input: input, calendar: cal)
         let allTitles = ans.allSources.map(\.title).joined(separator: " ")
         XCTAssertTrue(allTitles.contains("Medco"))
         XCTAssertFalse(allTitles.contains("ABC Corp"), "Unrelated ABC reflection leaked into displayed results!")
@@ -203,7 +203,7 @@ final class AskArahTests: XCTestCase {
         let session = try XCTUnwrap(store.askArah)
         let q = AskQuery(intent: .decisionsLastWeek, period: DateRange(start: day, end: day), allDates: false, subject: nil, includeArchived: false)
         session.queryText = "Decisions today"
-        store.runAskArah(query: q, submittedQuestion: "Decisions today")
+        store.runAskArah(query: q, rawSubmittedInput: "Decisions today")
 
         // Start a delayed summary -> voice MUST be blocked while summarizing!
         let contBox = SendableBox<CheckedContinuation<AskLocalSummary, Error>?>(nil)
@@ -246,7 +246,7 @@ final class AskArahTests: XCTestCase {
 
         let q = AskQuery(intent: .decisionsLastWeek, period: DateRange(start: day, end: day), allDates: false, subject: "ABC", includeArchived: false)
         session.queryText = "ABC decisions"
-        store.runAskArah(query: q, submittedQuestion: "ABC decisions")
+        store.runAskArah(query: q, rawSubmittedInput: "ABC decisions")
         XCTAssertFalse(session.isQueryDirtyComparedToAnswer)
 
         // Edit input to Medco WITHOUT pressing Ask
@@ -346,5 +346,220 @@ final class AskArahTests: XCTestCase {
         store.routeShortcut(.askPriorities)
         XCTAssertEqual(store.askArah?.id, firstID)
         await store.lock()
+    }
+
+    // MARK: - ASK_ARAH_REVIEW_2 Regression Coverage
+
+    // REVIEW_2 #1: Changing filter Medco -> ABC updates heading, rows, canonical prompt, AND rejects delayed Medco summary
+    func testFilterChangeUpdatesCanonicalPromptAndRejectsStaleSummary() async throws {
+        let dir = try makeTempDir("r2-filter-sync")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let day = LocalDay(year: 2026, month: 12, day: 9)
+        let today = LocalDay(year: 2026, month: 12, day: 15)
+        let now = cal.date(for: day, minutesOfDay: 10 * 60)
+        let clock = MutableClock(cal.date(for: today, minutesOfDay: 10 * 60))
+
+        let mgr = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore(), calendar: cal, clock: clock)
+        let (ptr, db, key) = try mgr.createNewVault()
+        _ = try await db.saveFreeformEntry(Entry(id: UUID(), localDay: day, type: .decision, body: "Medco: revise pricing.", goalIDs: [], createdAt: now, updatedAt: now))
+        _ = try await db.saveFreeformEntry(Entry(id: UUID(), localDay: day, type: .decision, body: "ABC: approve scope.", goalIDs: [], createdAt: now, updatedAt: now))
+
+        let store = AppStore(vaultManager: mgr, calendar: cal, clock: clock)
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+        store.presentAskArah()
+        let session = try XCTUnwrap(store.askArah)
+
+        // Submit Medco query
+        session.queryText = "What did we decide about Medco last week?"
+        store.submitAskArahQuestion()
+        XCTAssertEqual(session.answer?.displayScopeSummary.contains("Medco"), true)
+        XCTAssertEqual(session.answer?.canonicalSummaryPrompt.contains("Medco"), true)
+
+        // Start a delayed Medco summary
+        let medcoCont = SendableBox<CheckedContinuation<AskLocalSummary, Error>?>(nil)
+        let capturedPrompt = SendableBox("")
+        session.summarizeLocally { prompt, _, _ in
+            capturedPrompt.value = prompt
+            return try await withCheckedThrowingContinuation { cont in
+                medcoCont.value = cont
+            }
+        }
+        for _ in 0..<20 where capturedPrompt.value.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(capturedPrompt.value.contains("Medco"))
+
+        // Switch filter to ABC -> cancels Medco summary and updates canonical prompt strictly to ABC
+        var abcQuery = try XCTUnwrap(session.activeQuery)
+        abcQuery.subject = "ABC"
+        store.runAskArah(query: abcQuery, isFilterModified: true)
+        XCTAssertEqual(session.answer?.isFilterModified, true)
+        XCTAssertEqual(session.answer?.headline, "Decisions · ABC")
+        XCTAssertEqual(session.answer?.displayScopeSummary.contains("ABC"), true)
+        XCTAssertEqual(session.answer?.canonicalSummaryPrompt.contains("ABC"), true)
+        XCTAssertFalse(session.answer?.canonicalSummaryPrompt.contains("Medco") ?? true)
+        XCTAssertFalse(session.isSummarizing)
+
+        // Resume stale Medco summary -> MUST NOT replace ABC state
+        medcoCont.value?.resume(returning: AskLocalSummary(text: "Stale Medco", citedSourceIDs: ["x"], selectedCount: 1, totalCount: 1))
+        await Task.yield()
+        XCTAssertNil(session.localSummary)
+        await store.lock()
+    }
+
+    // REVIEW_2 #2: Active-voice Medco subject, month/quarter rollover, and unsupported period clarification
+    func testActiveVoiceSubjectMonthQuarterAndUnsupportedPeriod() {
+        let jan10 = LocalDay(year: 2027, month: 1, day: 10)
+
+        // "What did Medco decide last week?" MUST extract Medco (never widen silently!)
+        guard case .resolved(let medcoQ) = AskParser.parse("What did Medco decide last week?", today: jan10, calendar: cal) else {
+            return XCTFail("Expected resolved active-voice Medco query")
+        }
+        XCTAssertEqual(medcoQ.intent, .decisionsLastWeek)
+        XCTAssertEqual(medcoQ.subject, "Medco")
+
+        // "What did we decide last month?" in January 2027 -> December 2026!
+        guard case .resolved(let lastMonthQ) = AskParser.parse("What did we decide last month?", today: jan10, calendar: cal) else {
+            return XCTFail("Expected resolved last month query")
+        }
+        XCTAssertEqual(lastMonthQ.period?.start, LocalDay(year: 2026, month: 12, day: 1))
+        XCTAssertEqual(lastMonthQ.period?.end, LocalDay(year: 2026, month: 12, day: 31))
+
+        // "last quarter" in Q1 2027 -> Q4 2026
+        let q4 = AskInterpreterValidator.resolveSymbolicPeriod(.lastQuarter, today: jan10, calendar: cal)
+        XCTAssertEqual(q4.range?.start, LocalDay(year: 2026, month: 10, day: 1))
+        XCTAssertEqual(q4.range?.end, LocalDay(year: 2026, month: 12, day: 31))
+
+        // Unsupported period ("last spring") MUST clarify instead of silently falling back to previous week
+        guard case .clarify(let msg, let choices) = AskParser.parse("What did we decide last spring?", today: jan10, calendar: cal) else {
+            return XCTFail("Expected clarification for unsupported period 'last spring'")
+        }
+        XCTAssertTrue(msg.contains("last spring"))
+        XCTAssertEqual(choices.count, 3)
+    }
+
+    // REVIEW_2 #3: Find Reference matches raw input cleanly (no immediate dirty state, disables on edit, restores on undo)
+    func testFindReferenceDirtyComparisonAndUndo() async throws {
+        let dir = try makeTempDir("r2-find-dirty")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = cal.date(for: LocalDay(year: 2027, month: 1, day: 5), minutesOfDay: 8 * 60)
+        let mgr = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore(), calendar: cal, clock: FixedClock(now: now))
+        let (ptr, db, key) = try mgr.createNewVault()
+        _ = try await db.saveLibraryNote(LibraryNote(id: UUID(), title: "Medco contract", category: "Contract", body: "Terms", isPinned: false, goalIDs: [], createdAt: now, updatedAt: now))
+
+        let store = AppStore(vaultManager: mgr, calendar: cal, clock: FixedClock(now: now))
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+
+        store.presentAskArah(preset: .findReference)
+        let session = try XCTUnwrap(store.askArah)
+        session.queryText = "Medco contract"
+        store.submitAskArahQuestion()
+
+        XCTAssertFalse(session.isQueryDirtyComparedToAnswer, "Fresh Find Reference submit must NOT look dirty!")
+        session.queryText = "ABC contract"
+        XCTAssertTrue(session.isQueryDirtyComparedToAnswer)
+        session.queryText = "Medco contract"
+        XCTAssertFalse(session.isQueryDirtyComparedToAnswer, "Undo back to submitted text must restore clean state!")
+        await store.lock()
+    }
+
+    // REVIEW_2 #4: Longer summaries include ALL weekly reflections whose Monday falls inside the range
+    func testLongerSummaryIncludesMultipleWeeklyReviewsInRange() {
+        let today = LocalDay(year: 2026, month: 12, day: 20)
+        let now = cal.date(for: today, minutesOfDay: 10 * 60)
+        let janWeek = Entry(id: UUID(), localDay: LocalDay(year: 2026, month: 1, day: 5), type: .weeklyReflection, body: "Medco kickoff review.", goalIDs: [], createdAt: now, updatedAt: now)
+        let novWeek = Entry(id: UUID(), localDay: LocalDay(year: 2026, month: 11, day: 2), type: .weeklyNextSteps, body: "Medco renewal prep.", goalIDs: [], createdAt: now, updatedAt: now)
+        let abcWeek = Entry(id: UUID(), localDay: LocalDay(year: 2026, month: 11, day: 9), type: .weeklyReflection, body: "ABC unrelated review.", goalIDs: [], createdAt: now, updatedAt: now)
+
+        let query = AskQuery(
+            intent: .weekSummary,
+            period: DateRange(start: LocalDay(year: 2026, month: 1, day: 1), end: LocalDay(year: 2026, month: 12, day: 31)),
+            allDates: false, subject: "Medco", includeArchived: false
+        )
+        let input = AskArahEngine.SnapshotInput(
+            goals: [], tasks: [], entries: [janWeek, novWeek, abcWeek],
+            libraryNotes: [], linkedFiles: [], entryReferences: [:], progressSnapshots: [:], events: [],
+            today: today, hasPendingMorningDrafts: false, hasPendingJournalDrafts: false, hasPendingLibraryDrafts: false
+        )
+        let ans = AskArahEngine.answer(query: query, input: input, calendar: cal)
+        let reviewItems = ans.sections.first { $0.id == "wk-review" }?.items ?? []
+        XCTAssertEqual(reviewItems.count, 2)
+        XCTAssertFalse(ans.excerptBundle().payload.contains("ABC unrelated"))
+    }
+
+    // REVIEW_2 #5: Restored original regression tests
+    func testPrioritiesAndYesterdaySectionsStayDistinct() {
+        let today = LocalDay(year: 2026, month: 12, day: 21)
+        let yesterday = LocalDay(year: 2026, month: 12, day: 20)
+        let yInstant = cal.date(for: yesterday, minutesOfDay: 16 * 60)
+        let tInstant = cal.date(for: today, minutesOfDay: 7 * 60)
+
+        let prio = TaskItem(id: UUID(), goalID: nil, title: "Call Medco procurement", details: "", dueDay: nil, plannedDay: today, startMinutes: nil, endMinutes: nil, state: .open, completedAt: nil, isPriority: true, recurrenceID: nil, originalOccurrenceDay: nil, isSkipped: false, sortOrder: 0, createdAt: tInstant, updatedAt: tInstant)
+        let overdue = TaskItem(id: UUID(), goalID: nil, title: "Submit invoice", details: "", dueDay: LocalDay(year: 2026, month: 12, day: 18), plannedDay: yesterday, startMinutes: nil, endMinutes: nil, state: .open, completedAt: nil, isPriority: false, recurrenceID: nil, originalOccurrenceDay: nil, isSkipped: false, sortOrder: 1, createdAt: yInstant, updatedAt: yInstant)
+        let doneY = TaskItem(id: UUID(), goalID: nil, title: "Ship draft deck", details: "", dueDay: yesterday, plannedDay: yesterday, startMinutes: nil, endMinutes: nil, state: .done, completedAt: yInstant, isPriority: false, recurrenceID: nil, originalOccurrenceDay: nil, isSkipped: false, sortOrder: 2, createdAt: yInstant, updatedAt: yInstant)
+        let reopened = TaskItem(id: UUID(), goalID: nil, title: "Reopened task", details: "", dueDay: yesterday, plannedDay: today, startMinutes: nil, endMinutes: nil, state: .open, completedAt: nil, isPriority: false, recurrenceID: nil, originalOccurrenceDay: nil, isSkipped: false, sortOrder: 3, createdAt: yInstant, updatedAt: tInstant)
+        let morningRef = Entry(id: UUID(), localDay: today, type: .morningAchieved, body: "Finished deck yesterday.", goalIDs: [], createdAt: tInstant, updatedAt: tInstant)
+
+        let input = AskArahEngine.SnapshotInput(goals: [], tasks: [prio, overdue, doneY, reopened], entries: [morningRef], libraryNotes: [], linkedFiles: [], entryReferences: [:], progressSnapshots: [:], events: [], today: today, hasPendingMorningDrafts: false, hasPendingJournalDrafts: false, hasPendingLibraryDrafts: false)
+
+        let pAnswer = AskArahEngine.answer(query: .preset(.prioritiesToday, today: today, calendar: cal), input: input, calendar: cal)
+        XCTAssertEqual(pAnswer.sections.first { $0.id == "priorities" }?.items.map(\.title), ["Call Medco procurement"])
+        XCTAssertEqual(pAnswer.sections.first { $0.id == "overdue" }?.items.map(\.title), ["Submit invoice", "Reopened task"])
+
+        let yAnswer = AskArahEngine.answer(query: .preset(.achievedYesterday, today: today, calendar: cal), input: input, calendar: cal)
+        XCTAssertEqual(yAnswer.sections.first { $0.id == "done-tasks" }?.items.map(\.title), ["Ship draft deck"])
+        XCTAssertEqual(yAnswer.sections.first { $0.id == "morning-yesterday" }?.items.count, 1)
+    }
+
+    func testISOWeek53AndJakartaMidnightParser() {
+        let jan4 = LocalDay(year: 2027, month: 1, day: 4)
+        guard case .resolved(let query) = AskParser.parse("What decisions did I make last week?", today: jan4, calendar: cal) else {
+            return XCTFail("Expected resolved query")
+        }
+        XCTAssertEqual(query.intent, .decisionsLastWeek)
+        XCTAssertEqual(query.period?.start, LocalDay(year: 2026, month: 12, day: 28))
+        XCTAssertEqual(query.period?.end, LocalDay(year: 2027, month: 1, day: 3))
+
+        guard case .resolved(let narrowed) = AskParser.parse("Which of those relate to Medco?", today: jan4, currentContext: query, calendar: cal) else {
+            return XCTFail("Expected follow-up narrowing")
+        }
+        XCTAssertEqual(narrowed.intent, .decisionsLastWeek)
+        XCTAssertEqual(narrowed.period, query.period)
+        XCTAssertEqual(narrowed.subject, "Medco")
+
+        guard case .clarify(_, let choices) = AskParser.parse("Medco", today: jan4, calendar: cal) else {
+            return XCTFail("Expected clarification for ambiguous query")
+        }
+        XCTAssertEqual(choices.count, 3)
+    }
+
+    // Hybrid Interpreter Validator: accepts grounded proposals, rejects hallucinated subjects & invalid periods
+    func testHybridInterpreterValidatorGuardsSubjectAndPeriod() {
+        let today = LocalDay(year: 2027, month: 1, day: 10)
+        let valid = AskInterpreterValidator.validate(
+            proposal: AskSymbolicProposal(intent: "decisions_last_week", period: "last_month", subject: "Medco", includeArchived: false),
+            originalQuestion: "What happened with Medco last month?",
+            today: today,
+            calendar: cal
+        )
+        XCTAssertEqual(valid?.intent, .decisionsLastWeek)
+        XCTAssertEqual(valid?.subject, "Medco")
+        XCTAssertEqual(valid?.period?.start, LocalDay(year: 2026, month: 12, day: 1))
+
+        // Hallucinated subject NOT in question -> REJECTED
+        XCTAssertNil(AskInterpreterValidator.validate(
+            proposal: AskSymbolicProposal(intent: "decisions_last_week", period: "last_week", subject: "ABC Corp", includeArchived: false),
+            originalQuestion: "What did Medco decide?",
+            today: today,
+            calendar: cal
+        ))
+
+        // Unsupported symbolic period -> REJECTED
+        XCTAssertNil(AskInterpreterValidator.validate(
+            proposal: AskSymbolicProposal(intent: "decisions_last_week", period: "next_century", subject: nil, includeArchived: false),
+            originalQuestion: "Decisions next century",
+            today: today,
+            calendar: cal
+        ))
     }
 }

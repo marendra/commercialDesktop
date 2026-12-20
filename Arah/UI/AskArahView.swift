@@ -10,71 +10,75 @@ struct AskArahView: View {
     @State private var collapsedSections: Set<String> = []
 
     private var hasActiveContent: Bool {
-        session.answer != nil || session.clarificationMessage != nil
+        session.answer != nil || session.clarificationMessage != nil || session.isInterpreting
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             quietHeader
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 22)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
 
             questionComposer
-                .padding(.horizontal, 24)
-                .padding(.bottom, session.voiceState != .idle || session.statusMessage != nil ? 10 : 14)
+                .padding(.horizontal, 22)
+                .padding(.bottom, session.voiceState != .idle || session.statusMessage != nil ? 8 : 12)
 
             if session.voiceState != .idle {
                 listeningStrip
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 8)
             }
 
             if let msg = session.statusMessage {
                 quietInfoStrip(msg)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 8)
             }
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let message = session.clarificationMessage {
-                        clarificationSection(message: message)
-                    } else if let answer = session.answer {
-                        answerSection(answer)
-                    } else {
-                        groupedSuggestionsGrid
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minHeight: 250, maxHeight: 460)
-
             if hasActiveContent {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if session.isInterpreting {
+                            interpretingStrip
+                        } else if let message = session.clarificationMessage {
+                            clarificationSection(message: message)
+                        } else if let answer = session.answer {
+                            answerSection(answer)
+                        }
+                    }
+                    .padding(22)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 220, maxHeight: 440)
+
                 Divider()
                 footerBar
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 10)
+            } else {
+                // Content-fitting first-open view with no dead space
+                groupedSuggestionsGrid
+                    .padding(22)
             }
         }
-        .frame(minWidth: 620, idealWidth: 740, maxWidth: 820)
+        .frame(minWidth: 580, idealWidth: 720, maxWidth: 820)
         .onAppear { inputFocused = true }
     }
 
     // MARK: - Header & Composer
 
     private var quietHeader: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             Image(systemName: "location.north.fill")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.teal)
                 .rotationEffect(.degrees(45))
                 .accessibilityHidden(true)
             Text("Ask Arah")
-                .font(.title3.weight(.semibold))
+                .font(.headline.weight(.semibold))
             Spacer()
             Text("Private · Saved records")
                 .font(.caption)
@@ -83,7 +87,7 @@ struct AskArahView: View {
                 store.dismissAskArah()
             }
             .keyboardShortcut(.cancelAction)
-            .controlSize(.regular)
+            .controlSize(.small)
         }
     }
 
@@ -106,11 +110,8 @@ struct AskArahView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
                     .focused($inputFocused)
-                    .onSubmit {
-                        submitIfAllowed()
-                    }
+                    .onSubmit { submitIfAllowed() }
                     .onChange(of: session.queryText) { _, _ in
-                        // Clear stale generated summary when user edits the question without submitting.
                         if session.isQueryDirtyComparedToAnswer {
                             session.cancelSummary()
                             session.localSummary = nil
@@ -119,39 +120,44 @@ struct AskArahView: View {
                     .accessibilityLabel(session.findModeActive ? "Reference search term" : "Question for Arah")
             }
             .frame(minHeight: 38)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 9)
                     .stroke(inputFocused ? Color.teal.opacity(0.65) : Color.secondary.opacity(0.24), lineWidth: inputFocused ? 1.5 : 1)
             )
 
+            // Same height (38pt) and baseline as Ask button
             Button {
                 session.toggleVoiceInput()
             } label: {
                 Image(systemName: session.voiceState == .listening ? "stop.circle.fill" : "mic")
-                    .font(.body)
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(session.voiceState == .listening ? Color.red : Color.primary)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 38, height: 38)
             }
             .buttonStyle(.bordered)
             .help(session.isSummarizing
                   ? "Finish or cancel summarizing before recording"
                   : (session.voiceState == .listening ? "Stop voice input" : "Speak question (on-device English)"))
             .accessibilityLabel(session.voiceState == .listening ? "Stop recording question" : "Speak question")
-            .disabled(session.isSummarizing || session.voiceState == .starting || session.voiceState == .finishing)
+            .disabled(session.isSummarizing || session.isInterpreting || session.voiceState == .starting || session.voiceState == .finishing)
 
-            Button("Ask") {
+            Button {
                 submitIfAllowed()
+            } label: {
+                Text("Ask")
+                    .font(.body.weight(.medium))
+                    .frame(minWidth: 52, minHeight: 38)
             }
             .buttonStyle(.borderedProminent)
             .tint(.teal)
-            .controlSize(.large)
-            .disabled(session.voiceState != .idle || (!session.findModeActive && session.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            .accessibilityLabel("Submit question")
+            .disabled(session.voiceState != .idle || session.isInterpreting || (!session.findModeActive && session.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
     }
 
     private func submitIfAllowed() {
-        guard session.voiceState == .idle else { return }
+        guard session.voiceState == .idle, !session.isInterpreting else { return }
         if !session.findModeActive && session.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return
         }
@@ -183,8 +189,21 @@ struct AskArahView: View {
                 .controlSize(.mini)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var interpretingStrip: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Interpreting question on this Mac…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Cancel") { session.cancelInterpretation() }
+                .controlSize(.small)
+        }
+        .padding(.vertical, 8)
     }
 
     private var listeningLabel: String {
@@ -214,7 +233,7 @@ struct AskArahView: View {
     // MARK: - First-Open Adaptive Suggestions (Plan · Reflect · Find)
 
     private var groupedSuggestionsGrid: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             if session.findModeActive {
                 HStack(spacing: 8) {
                     Image(systemName: "books.vertical")
@@ -225,10 +244,10 @@ struct AskArahView: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: 18) {
                 ForEach(AskIntentGroup.allCases) { group in
                     let groupIntents = AskIntent.allCases.filter { $0.group == group }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
                         Text(group.rawValue.uppercased())
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -242,17 +261,17 @@ struct AskArahView: View {
                                     Image(systemName: intent.systemImage)
                                         .font(.caption)
                                         .foregroundStyle(.teal)
-                                        .frame(width: 16)
+                                        .frame(width: 15)
                                     Text(intent.suggestionTitle)
                                         .font(.callout)
                                         .foregroundStyle(.primary)
                                         .multilineTextAlignment(.leading)
-                                    Spacer(minLength: 4)
+                                    Spacer(minLength: 2)
                                 }
                                 .padding(.vertical, 6)
                                 .padding(.horizontal, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                             }
                             .buttonStyle(.plain)
                         }
@@ -260,13 +279,17 @@ struct AskArahView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+
+            Text("Try asking “What did I finish yesterday?” or “Which goals need attention?”")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
     }
 
     private func triggerSuggestion(_ intent: AskIntent) {
         showMoreQuestions = false
         if intent == .findReference {
-            // Focus an empty subject field with a generic placeholder — never run a fake client query!
+            session.cancelActiveWork()
             session.findModeActive = true
             session.queryText = ""
             session.answer = nil
@@ -276,7 +299,7 @@ struct AskArahView: View {
         } else {
             let q = AskQuery.preset(intent, today: store.todayDay, calendar: store.calendar)
             session.queryText = intent.sampleQuestion
-            store.runAskArah(query: q, submittedQuestion: intent.sampleQuestion)
+            store.runAskArah(query: q, rawSubmittedInput: intent.sampleQuestion, isFilterModified: false)
         }
     }
 
@@ -286,28 +309,29 @@ struct AskArahView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message)
                 .font(.headline)
-            Text("Select the question you meant:")
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
             VStack(spacing: 0) {
                 ForEach(Array(session.clarificationChoices.enumerated()), id: \.offset) { idx, choice in
                     if idx > 0 { Divider() }
                     Button {
-                        let submitted = session.queryText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        store.runAskArah(query: choice, submittedQuestion: submitted.isEmpty ? choice.intent.buttonTitle : submitted)
+                        let raw = session.queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        store.runAskArah(query: choice, rawSubmittedInput: raw, isFilterModified: true)
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: choice.intent.systemImage)
                                 .foregroundStyle(.teal)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(choice.intent.buttonTitle)
+                                Text(choiceLabel(for: choice))
                                     .font(.callout.weight(.medium))
                                     .foregroundStyle(.primary)
-                                if let s = choice.subject, !s.isEmpty {
-                                    Text("Filter: \(s)")
-                                        .font(.caption)
+                                if let period = choice.period {
+                                    Text("\(period.start.stringValue) – \(period.end.stringValue) · WIB")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                } else if choice.allDates {
+                                    Text("All dates")
+                                        .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -326,36 +350,45 @@ struct AskArahView: View {
         }
     }
 
-    // MARK: - Answer Layout (Native Grouped Rows + Citations)
+    private func choiceLabel(for choice: AskQuery) -> String {
+        if let s = choice.subject, !s.isEmpty {
+            return "\(choice.intent.buttonTitle) · \(s) only"
+        }
+        return "\(choice.intent.buttonTitle) · All records"
+    }
+
+    // MARK: - Answer Layout (Strong Factual Headline + Resolved Scope Line)
 
     private func answerSection(_ answer: AskAnswer) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Submitted question + editable filter bar
-            VStack(alignment: .leading, spacing: 8) {
-                Text("“\(answer.submittedQuestion)”")
+        VStack(alignment: .leading, spacing: 15) {
+            // Crisp answer headline with resolved scope directly below (no duplicate question echo!)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(answer.summary)
+                        .font(.title2.weight(.semibold))
+                    Spacer()
+                    Button(showFilterEditor ? "Hide filters" : "Edit filters") {
+                        draftSubject = answer.query.subject ?? ""
+                        showFilterEditor.toggle()
+                    }
+                    .buttonStyle(.borderless)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                }
 
                 filterStrip(answer: answer)
 
                 if showFilterEditor, let active = session.activeQuery {
-                    inlineFilterEditor(active: active)
+                    inlineFilterEditor(active: active, answer: answer)
                 }
-            }
 
-            // Concise factual result headline
-            VStack(alignment: .leading, spacing: 4) {
-                Text(answer.summary)
-                    .font(.title3.weight(.semibold))
                 if let caveat = answer.caveat {
                     Text(caveat)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
             }
 
-            // Quiet unsaved edits notice
             if answer.hasPendingDraftWarning {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -370,7 +403,6 @@ struct AskArahView: View {
                 .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            // Optional on-device summary state or result (keeps verified records visible below!)
             if session.isSummarizing {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -387,12 +419,11 @@ struct AskArahView: View {
                 onDeviceSummaryCard(summary, bundle: answer.excerptBundle())
             }
 
-            // Explicit widen actions when no matches found
             if !answer.widenOptions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(answer.widenOptions) { opt in
                         Button {
-                            store.runAskArah(query: opt.query, submittedQuestion: answer.submittedQuestion)
+                            store.runAskArah(query: opt.query, rawSubmittedInput: answer.rawSubmittedInput, isFilterModified: true)
                         } label: {
                             Label(opt.label, systemImage: opt.systemImage)
                         }
@@ -402,7 +433,6 @@ struct AskArahView: View {
                 }
             }
 
-            // Grouped native source sections with aligned dates & hairline separators
             let citationMap = answer.excerptBundle().numberMap
             ForEach(answer.sections) { section in
                 sourceSectionView(section, citationMap: citationMap)
@@ -412,65 +442,47 @@ struct AskArahView: View {
 
     private func filterStrip(answer: AskAnswer) -> some View {
         HStack(spacing: 8) {
-            Text(answer.query.intent.buttonTitle)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.teal)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.teal.opacity(0.12), in: Capsule())
+            Text(answer.displayScopeSummary)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            if answer.isFilterModified {
+                StatusPill(text: "Filtered", color: .teal)
+            }
 
             if let subject = answer.query.subject, !subject.isEmpty {
                 Button {
                     var next = answer.query
                     next.subject = nil
-                    store.runAskArah(query: next, submittedQuestion: answer.submittedQuestion)
+                    store.runAskArah(query: next, rawSubmittedInput: answer.rawSubmittedInput, isFilterModified: true)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Text(subject)
                         Image(systemName: "xmark")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .font(.caption2)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove filter \(subject)")
             }
-
-            Text(answer.periodLabel)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button(showFilterEditor ? "Hide filters" : "Edit filters") {
-                draftSubject = answer.query.subject ?? ""
-                showFilterEditor.toggle()
-            }
-            .buttonStyle(.borderless)
-            .font(.caption)
         }
     }
 
-    private func inlineFilterEditor(active: AskQuery) -> some View {
+    private func inlineFilterEditor(active: AskQuery, answer: AskAnswer) -> some View {
         HStack(spacing: 10) {
             TextField("Subject filter (optional)", text: $draftSubject)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 200)
                 .onSubmit {
-                    var next = active
-                    let t = draftSubject.trimmingCharacters(in: .whitespacesAndNewlines)
-                    next.subject = t.isEmpty ? nil : t
-                    store.runAskArah(query: next, submittedQuestion: session.answer?.submittedQuestion)
+                    applySubjectFilter(active: active, answer: answer)
                 }
 
             Button("Apply") {
-                var next = active
-                let t = draftSubject.trimmingCharacters(in: .whitespacesAndNewlines)
-                next.subject = t.isEmpty ? nil : t
-                store.runAskArah(query: next, submittedQuestion: session.answer?.submittedQuestion)
+                applySubjectFilter(active: active, answer: answer)
             }
             .controlSize(.small)
 
@@ -480,7 +492,7 @@ struct AskArahView: View {
                     set: { val in
                         var next = active
                         next.includeArchived = val
-                        store.runAskArah(query: next, submittedQuestion: session.answer?.submittedQuestion)
+                        store.runAskArah(query: next, rawSubmittedInput: answer.rawSubmittedInput, isFilterModified: true)
                     }
                 ))
                 .toggleStyle(.checkbox)
@@ -492,7 +504,7 @@ struct AskArahView: View {
                     var next = active
                     next.period = nil
                     next.allDates = true
-                    store.runAskArah(query: next, submittedQuestion: session.answer?.submittedQuestion)
+                    store.runAskArah(query: next, rawSubmittedInput: answer.rawSubmittedInput, isFilterModified: true)
                 }
                 .controlSize(.small)
             }
@@ -501,14 +513,18 @@ struct AskArahView: View {
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private func applySubjectFilter(active: AskQuery, answer: AskAnswer) {
+        var next = active
+        let t = draftSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.subject = t.isEmpty ? nil : t
+        store.runAskArah(query: next, rawSubmittedInput: answer.rawSubmittedInput, isFilterModified: true)
+    }
+
     private func onDeviceSummaryCard(_ summary: AskLocalSummary, bundle: AskExcerptBundle) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("On-device summary · \(summary.selectedCount) of \(summary.totalCount) records")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.teal)
-                Spacer()
-            }
+            Text("On-device summary · \(summary.selectedCount) of \(summary.totalCount) records")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.teal)
             Text(summary.text)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
@@ -666,15 +682,13 @@ private struct AskSourceRow: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
             .padding(.horizontal, 8)
             .background(isHovered ? Color.secondary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .onHover { hovering in isHovered = hovering }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens this record")
     }

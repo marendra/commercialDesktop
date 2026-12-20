@@ -170,10 +170,17 @@ struct AskExcerptBundle: Equatable, Sendable {
 }
 
 struct AskAnswer: Equatable, Sendable {
-    let submittedQuestion: String
+    /// Exact trimmed string submitted in the question composer (used strictly for dirty comparison).
+    let rawSubmittedInput: String
     let query: AskQuery
     let headline: String
     let periodLabel: String
+    /// Concise scope line derived strictly from the resolved `query` (e.g. "Medco · 2026-12-07 – 2026-12-13 · WIB").
+    let displayScopeSummary: String
+    /// Canonical prompt derived strictly from the resolved `query` for optional on-device summarization.
+    let canonicalSummaryPrompt: String
+    /// True when the user modified filters after submitting the original question.
+    let isFilterModified: Bool
     let summary: String
     let caveat: String?
     let sections: [AskAnswerSection]
@@ -216,11 +223,137 @@ struct AskAnswer: Equatable, Sendable {
             numberMap: numberMap
         )
     }
+
+    static func canonicalPrompt(for query: AskQuery, periodLabel: String) -> String {
+        var parts: [String] = ["Summarize \(query.intent.buttonTitle.lowercased())"]
+        if let s = query.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            parts.append("for subject \"\(s)\"")
+        }
+        parts.append("covering period \(periodLabel)")
+        if query.includeArchived {
+            parts.append("(including archived goals)")
+        }
+        return parts.joined(separator: " ") + "."
+    }
+
+    static func scopeSummary(for query: AskQuery, periodLabel: String) -> String {
+        var parts: [String] = []
+        if let s = query.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            parts.append(s)
+        }
+        parts.append(periodLabel)
+        if query.includeArchived {
+            parts.append("Incl. archived")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 enum AskParseResult: Equatable, Sendable {
     case resolved(AskQuery)
     case clarify(message: String, choices: [AskQuery])
+}
+
+// MARK: - Hybrid On-Device Query Interpretation (Structured & Validated in Swift)
+
+enum AskSymbolicPeriod: String, CaseIterable, Codable, Sendable {
+    case today
+    case yesterday
+    case thisWeek = "this_week"
+    case lastWeek = "last_week"
+    case thisMonth = "this_month"
+    case lastMonth = "last_month"
+    case thisQuarter = "this_quarter"
+    case lastQuarter = "last_quarter"
+    case thisYear = "this_year"
+    case lastYear = "last_year"
+    case allDates = "all_dates"
+}
+
+struct AskSymbolicProposal: Equatable, Codable, Sendable {
+    var intent: String
+    var period: String?
+    var subject: String?
+    var includeArchived: Bool?
+}
+
+protocol AskQueryInterpreting: Sendable {
+    func interpret(_ question: String) async throws -> AskSymbolicProposal
+}
+
+enum AskInterpreterValidator {
+    /// Validates an untrusted model proposal strictly in Swift before any vault read happens.
+    /// - Rejects unknown intents or symbolic periods.
+    /// - Requires any proposed subject to appear as real evidence in the original question.
+    /// - Resolves relative symbolic periods strictly via `PlanningCalendar` (`Asia/Jakarta`).
+    static func validate(
+        proposal: AskSymbolicProposal,
+        originalQuestion: String,
+        today: LocalDay,
+        calendar: PlanningCalendar = .shared
+    ) -> AskQuery? {
+        guard let intent = AskIntent(rawValue: proposal.intent) else { return nil }
+
+        // Subject evidence guard: model can never invent a client name not present in user text.
+        let validatedSubject: String?
+        if let rawSubj = proposal.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSubj.isEmpty {
+            let normQ = originalQuestion.lowercased().replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            let normS = rawSubj.lowercased().replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            guard normQ.contains(normS) else { return nil }
+            validatedSubject = rawSubj
+        } else {
+            validatedSubject = nil
+        }
+
+        var query = AskQuery.preset(intent, today: today, calendar: calendar)
+        query.subject = validatedSubject
+        query.includeArchived = proposal.includeArchived ?? false
+
+        if let periodRaw = proposal.period?.trimmingCharacters(in: .whitespacesAndNewlines), !periodRaw.isEmpty {
+            guard let symbolic = AskSymbolicPeriod(rawValue: periodRaw) else { return nil }
+            let resolved = resolveSymbolicPeriod(symbolic, today: today, calendar: calendar)
+            query.period = resolved.range
+            query.allDates = resolved.allDates
+        }
+        return query
+    }
+
+    static func resolveSymbolicPeriod(
+        _ symbolic: AskSymbolicPeriod,
+        today: LocalDay,
+        calendar: PlanningCalendar = .shared
+    ) -> (range: DateRange?, allDates: Bool) {
+        switch symbolic {
+        case .today:
+            return (DateRange(start: today, end: today), false)
+        case .yesterday:
+            let y = calendar.addingDays(-1, to: today)
+            return (DateRange(start: y, end: y), false)
+        case .thisWeek:
+            return (calendar.weekRange(containing: today), false)
+        case .lastWeek:
+            let mon = calendar.weekRange(containing: today).start
+            return (calendar.weekRange(containing: calendar.addingDays(-7, to: mon)), false)
+        case .thisMonth:
+            return (calendar.monthRange(containing: today), false)
+        case .lastMonth:
+            let y = today.month == 1 ? today.year - 1 : today.year
+            let m = today.month == 1 ? 12 : today.month - 1
+            return (calendar.monthRange(containing: LocalDay(year: y, month: m, day: 1)), false)
+        case .thisQuarter:
+            return (calendar.quarterRange(containing: today), false)
+        case .lastQuarter:
+            let thisQ = calendar.quarterRange(containing: today).start
+            let prevDay = calendar.addingDays(-1, to: thisQ)
+            return (calendar.quarterRange(containing: prevDay), false)
+        case .thisYear:
+            return (calendar.yearRange(containing: today), false)
+        case .lastYear:
+            return (calendar.yearRange(containing: LocalDay(year: today.year - 1, month: 1, day: 1)), false)
+        case .allDates:
+            return (nil, true)
+        }
+    }
 }
 
 // MARK: - Parser (Whole-Word Matching, Singular & Plural, Follow-Ups)
@@ -256,83 +389,50 @@ enum AskParser {
             }
         }
 
+        // Check for unrecognized temporal expressions before applying any default range.
+        if let unsupportedPeriod = detectUnsupportedPeriodPhrase(lower) {
+            let baseIntent = detectIntent(lower: lower) ?? .decisionsLastWeek
+            let subject = extractSubject(from: trimmed)
+            var thisMonth = AskQuery.preset(baseIntent, today: today, calendar: calendar)
+            let tm = AskInterpreterValidator.resolveSymbolicPeriod(.thisMonth, today: today, calendar: calendar)
+            thisMonth.period = tm.range; thisMonth.allDates = tm.allDates; thisMonth.subject = subject
+            var lastMonth = AskQuery.preset(baseIntent, today: today, calendar: calendar)
+            let lm = AskInterpreterValidator.resolveSymbolicPeriod(.lastMonth, today: today, calendar: calendar)
+            lastMonth.period = lm.range; lastMonth.allDates = lm.allDates; lastMonth.subject = subject
+            var allDates = AskQuery.preset(baseIntent, today: today, calendar: calendar)
+            allDates.period = nil; allDates.allDates = true; allDates.subject = subject
+            return .clarify(
+                message: "I’m not sure which dates “\(unsupportedPeriod)” covers. Pick a period:",
+                choices: [lastMonth, thisMonth, allDates]
+            )
+        }
+
         let periodOverride = extractPeriod(from: lower, today: today, calendar: calendar)
         let subject = extractSubject(from: trimmed)
 
         // Whole-word intent matching (prevents substrings like "on" inside "decision")
-        if matchesPhrase(lower, contains: "need attention") ||
-            matchesPhrase(lower, contains: "needs attention") ||
-            matchesWord(lower, anyOf: ["neglected", "inactive"]) ||
-            matchesPhrase(lower, contains: "stale goal") {
-            var q = AskQuery.preset(.goalsNeedingAttention, today: today, calendar: calendar)
-            q.subject = subject
+        if let detected = detectIntent(lower: lower) {
+            var q = AskQuery.preset(detected, today: today, calendar: calendar)
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
+            if detected == .findReference {
+                q.subject = subject ?? stripLeadingFindVerb(trimmed)
+            } else {
+                q.subject = subject
+            }
             q.includeArchived = includeArchived
-            return .resolved(q)
-        }
 
-        if matchesWord(lower, anyOf: ["decision", "decisions", "decide", "decided"]) {
-            var q = AskQuery.preset(.decisionsLastWeek, today: today, calendar: calendar)
-            if let periodOverride {
-                q.period = periodOverride.range
-                q.allDates = periodOverride.allDates
+            // If a possible client/subject wasn't extracted cleanly in an active-voice question
+            // (never silently discard a possible subject filter!), clarify first.
+            if q.subject == nil, let candidate = detectPossibleUnresolvedSubject(in: trimmed, intent: detected) {
+                var narrowed = q; narrowed.subject = candidate
+                return .clarify(
+                    message: "Did you mean “\(candidate)” only, or all records?",
+                    choices: [narrowed, q]
+                )
             }
-            q.subject = subject
-            return .resolved(q)
-        }
-
-        if matchesWord(lower, anyOf: ["priority", "priorities"]) ||
-            matchesPhrase(lower, contains: "what matters") ||
-            matchesPhrase(lower, contains: "focus today") {
-            var q = AskQuery.preset(.prioritiesToday, today: today, calendar: calendar)
-            if let periodOverride {
-                q.period = periodOverride.range
-                q.allDates = periodOverride.allDates
-            }
-            q.subject = subject
-            return .resolved(q)
-        }
-
-        if matchesWord(lower, anyOf: ["achieve", "achieved", "achievement", "achievements", "accomplish", "accomplished"]) ||
-            matchesPhrase(lower, contains: "did i finish") ||
-            matchesPhrase(lower, contains: "done yesterday") ||
-            matchesPhrase(lower, contains: "completed yesterday") {
-            var q = AskQuery.preset(.achievedYesterday, today: today, calendar: calendar)
-            if let periodOverride {
-                q.period = periodOverride.range
-                q.allDates = periodOverride.allDates
-            }
-            q.subject = subject
-            return .resolved(q)
-        }
-
-        if matchesWord(lower, anyOf: ["summarize", "summary"]) ||
-            matchesPhrase(lower, contains: "my week") ||
-            (matchesPhrase(lower, contains: "this week") && !matchesWord(lower, anyOf: ["goal", "goals"])) {
-            var q = AskQuery.preset(.weekSummary, today: today, calendar: calendar)
-            if let periodOverride {
-                q.period = periodOverride.range
-                q.allDates = periodOverride.allDates
-            }
-            q.subject = subject
-            return .resolved(q)
-        }
-
-        if matchesWord(lower, anyOf: ["find", "locate", "contract", "contracts", "gsa", "pricing", "reference", "references", "playbook", "document", "documents", "file", "files"]) ||
-            matchesPhrase(lower, contains: "knowledge base") {
-            var q = AskQuery.preset(.findReference, today: today, calendar: calendar)
-            let cleaned = subject ?? stripLeadingFindVerb(trimmed)
-            q.subject = cleaned
-            return .resolved(q)
-        }
-
-        if matchesWord(lower, anyOf: ["goal", "goals"]) {
-            var q = AskQuery.preset(.annualGoals, today: today, calendar: calendar)
-            if let periodOverride {
-                q.period = periodOverride.range
-                q.allDates = periodOverride.allDates
-            }
-            q.subject = subject
-            q.includeArchived = includeArchived
             return .resolved(q)
         }
 
@@ -359,13 +459,87 @@ enum AskParser {
         )
     }
 
+    private static func detectIntent(lower: String) -> AskIntent? {
+        if matchesPhrase(lower, contains: "need attention") ||
+            matchesPhrase(lower, contains: "needs attention") ||
+            matchesWord(lower, anyOf: ["neglected", "inactive"]) ||
+            matchesPhrase(lower, contains: "stale goal") {
+            return .goalsNeedingAttention
+        }
+        if matchesWord(lower, anyOf: ["decision", "decisions", "decide", "decided"]) {
+            return .decisionsLastWeek
+        }
+        if matchesWord(lower, anyOf: ["priority", "priorities"]) ||
+            matchesPhrase(lower, contains: "what matters") ||
+            matchesPhrase(lower, contains: "focus today") {
+            return .prioritiesToday
+        }
+        if matchesWord(lower, anyOf: ["achieve", "achieved", "achievement", "achievements", "accomplish", "accomplished"]) ||
+            matchesPhrase(lower, contains: "did i finish") ||
+            matchesPhrase(lower, contains: "done yesterday") ||
+            matchesPhrase(lower, contains: "completed yesterday") {
+            return .achievedYesterday
+        }
+        if matchesWord(lower, anyOf: ["summarize", "summary"]) ||
+            matchesPhrase(lower, contains: "my week") ||
+            matchesPhrase(lower, contains: "my month") ||
+            matchesPhrase(lower, contains: "my quarter") ||
+            (matchesPhrase(lower, contains: "this week") && !matchesWord(lower, anyOf: ["goal", "goals"])) {
+            return .weekSummary
+        }
+        if matchesWord(lower, anyOf: ["find", "locate", "contract", "contracts", "gsa", "pricing", "reference", "references", "playbook", "document", "documents", "file", "files"]) ||
+            matchesPhrase(lower, contains: "knowledge base") {
+            return .findReference
+        }
+        if matchesWord(lower, anyOf: ["goal", "goals"]) {
+            return .annualGoals
+        }
+        return nil
+    }
+
+    private static func detectUnsupportedPeriodPhrase(_ lower: String) -> String? {
+        let unsupported = [
+            #"\b(?:last|this|next)\s+(?:spring|summer|autumn|fall|winter|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"#,
+            #"\b(?:two|three|four|five|\d+)\s+(?:days?|weeks?|months?)\s+ago\b"#,
+            #"\bnext\s+(?:week|month|quarter|year)\b"#,
+            #"\bq[5-9]\b"#
+        ]
+        for pattern in unsupported {
+            if let range = lower.range(of: pattern, options: .regularExpression) {
+                return String(lower[range])
+            }
+        }
+        return nil
+    }
+
+    private static func detectPossibleUnresolvedSubject(in text: String, intent: AskIntent) -> String? {
+        // Active-voice question: e.g. "What did Medco decide last week?"
+        let activePatterns = [
+            #"(?i)\bdid\s+([A-Za-z0-9][A-Za-z0-9\s&\.-]{1,40}?)\s+(?:decide|achieve|accomplish|finish|prioritize)\b"#,
+            #"(?i)\b([A-Za-z0-9][A-Za-z0-9&\.-]{1,30})(?:'s|’s)\s+(?:decisions?|priorities?|goals?|achievements?|summary)\b"#
+        ]
+        let pronouns: Set<String> = ["i", "we", "you", "they", "he", "she", "it", "my", "our", "me", "us", "that", "this", "yesterday", "today"]
+        for pattern in activePatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               match.numberOfRanges > 1,
+               let range = Range(match.range(at: 1), in: text) {
+                let candidate = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty && !pronouns.contains(candidate.lowercased()) {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
     private struct PeriodMatch {
         let range: DateRange?
         let allDates: Bool
     }
 
     private static func extractPeriod(from lower: String, today: LocalDay, calendar: PlanningCalendar) -> PeriodMatch? {
-        if matchesPhrase(lower, contains: "all years") || matchesPhrase(lower, contains: "all dates") || matchesPhrase(lower, contains: "ever") {
+        if matchesPhrase(lower, contains: "all years") || matchesPhrase(lower, contains: "all dates") || matchesWord(lower, anyOf: ["ever"]) {
             return PeriodMatch(range: nil, allDates: true)
         }
         if matchesWord(lower, anyOf: ["yesterday"]) {
@@ -376,12 +550,25 @@ enum AskParser {
             return PeriodMatch(range: DateRange(start: today, end: today), allDates: false)
         }
         if matchesPhrase(lower, contains: "last week") || matchesPhrase(lower, contains: "previous week") {
-            let thisMonday = calendar.weekRange(containing: today).start
-            let lastMonday = calendar.addingDays(-7, to: thisMonday)
-            return PeriodMatch(range: calendar.weekRange(containing: lastMonday), allDates: false)
+            let r = AskInterpreterValidator.resolveSymbolicPeriod(.lastWeek, today: today, calendar: calendar)
+            return PeriodMatch(range: r.range, allDates: r.allDates)
         }
         if matchesPhrase(lower, contains: "this week") {
             return PeriodMatch(range: calendar.weekRange(containing: today), allDates: false)
+        }
+        if matchesPhrase(lower, contains: "last month") || matchesPhrase(lower, contains: "previous month") {
+            let r = AskInterpreterValidator.resolveSymbolicPeriod(.lastMonth, today: today, calendar: calendar)
+            return PeriodMatch(range: r.range, allDates: r.allDates)
+        }
+        if matchesPhrase(lower, contains: "this month") {
+            return PeriodMatch(range: calendar.monthRange(containing: today), allDates: false)
+        }
+        if matchesPhrase(lower, contains: "last quarter") || matchesPhrase(lower, contains: "previous quarter") {
+            let r = AskInterpreterValidator.resolveSymbolicPeriod(.lastQuarter, today: today, calendar: calendar)
+            return PeriodMatch(range: r.range, allDates: r.allDates)
+        }
+        if matchesPhrase(lower, contains: "this quarter") {
+            return PeriodMatch(range: calendar.quarterRange(containing: today), allDates: false)
         }
         if matchesPhrase(lower, contains: "last year") {
             return PeriodMatch(range: calendar.yearRange(containing: LocalDay(year: today.year - 1, month: 1, day: 1)), allDates: false)
@@ -399,19 +586,21 @@ enum AskParser {
     }
 
     private static func extractSubject(from text: String) -> String? {
-        // Every keyword MUST be enclosed in word boundaries `\b...\b`!
-        let patterns = [
-            #"(?i)\b(?:about|regarding|relate to|related to|relates to|for|on)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:last week|previous week|this week|yesterday|today|this year|last year|in 20\d{2}|all years|all dates))?[\?\.\!]*$"#,
+        // Active-voice subject first: e.g. "What did Medco decide last week?"
+        let activePatterns = [
+            #"(?i)\bdid\s+([A-Za-z0-9][A-Za-z0-9\s&\.-]{1,40}?)\s+(?:decide|achieve|accomplish|finish|prioritize)\b"#,
+            #"(?i)\b(?:about|regarding|relate to|related to|relates to|for|on)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:last week|previous week|this week|last month|previous month|this month|last quarter|previous quarter|this quarter|yesterday|today|this year|last year|in 20\d{2}|all years|all dates))?[\?\.\!]*$"#,
             #"(?i)\b(?:find|locate|search for)\s+(?:my\s+|the\s+)?(.+?)[\?\.\!]*$"#,
             #"(?i)\b(?:only|filter)\s+(?:by\s+|to\s+)?(.+?)[\?\.\!]*$"#
         ]
         let stopwords: Set<String> = [
+            "i", "we", "you", "they", "he", "she", "our", "us",
             "me", "my", "this", "that", "these", "those", "them", "it",
-            "today", "yesterday", "week", "year", "archived", "attention",
+            "today", "yesterday", "week", "month", "quarter", "year", "archived", "attention",
             "goals", "goal", "priorities", "priority", "decisions", "decision",
             "reference", "references", "a reference", "work", "all"
         ]
-        for pattern in patterns {
+        for pattern in activePatterns {
             if let regex = try? NSRegularExpression(pattern: pattern),
                let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                match.numberOfRanges > 1,
@@ -478,34 +667,33 @@ enum AskArahEngine {
 
     static func answer(
         query: AskQuery,
-        submittedQuestion: String? = nil,
+        rawSubmittedInput: String? = nil,
+        isFilterModified: Bool = false,
         input: SnapshotInput,
         calendar: PlanningCalendar = .shared
     ) -> AskAnswer {
-        let displayQuestion = (submittedQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
-            $0.isEmpty ? nil : $0
-        } ?? query.intent.buttonTitle
+        let raw = (rawSubmittedInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         switch query.intent {
         case .annualGoals:
-            return answerAnnualGoals(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerAnnualGoals(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         case .goalsNeedingAttention:
-            return answerGoalsNeedingAttention(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerGoalsNeedingAttention(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         case .prioritiesToday:
-            return answerPriorities(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerPriorities(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         case .achievedYesterday:
-            return answerAchieved(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerAchieved(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         case .decisionsLastWeek:
-            return answerDecisions(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerDecisions(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         case .findReference:
-            return answerFindReference(query: query, submittedQuestion: displayQuestion, input: input)
+            return answerFindReference(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input)
         case .weekSummary:
-            return answerPeriodSummary(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
+            return answerPeriodSummary(query: query, rawSubmittedInput: raw, isFilterModified: isFilterModified, input: input, calendar: calendar)
         }
     }
 
     // 1. Annual Goals (honors allDates = true!)
-    private static func answerAnnualGoals(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    private static func answerAnnualGoals(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? calendar.yearRange(containing: input.today))
         let matching = input.goals.filter { goal in
             guard goal.level == .year else { return false }
@@ -531,7 +719,7 @@ enum AskArahEngine {
         let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All years"
         let summary = items.isEmpty
             ? noMatchSummary(kind: "annual goals", subject: query.subject, periodText: periodText)
-            : "\(items.count) annual goal\(items.count == 1 ? "" : "s") found"
+            : "\(items.count) annual goal\(items.count == 1 ? "" : "s")"
 
         var widen: [AskWidenOption] = []
         if !query.includeArchived {
@@ -548,10 +736,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: effectiveRange == nil ? "Annual Goals (All Years)" : "Annual Goals",
             periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: query.includeArchived ? "Includes archived goals." : "Archived goals are hidden unless enabled.",
             sections: items.isEmpty ? [] : [AskAnswerSection(id: "annual", title: "Goals", note: nil, items: items)],
@@ -561,7 +752,7 @@ enum AskArahEngine {
     }
 
     // 2. Goals Needing Attention (7-day inactivity rule)
-    private static func answerGoalsNeedingAttention(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    private static func answerGoalsNeedingAttention(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let attentionGoals = input.goals.filter { goal in
             guard input.progressSnapshots[goal.id]?.needsAttention == true else { return false }
             return matchesSubject(query.subject, texts: [goal.title, goal.purpose])
@@ -581,9 +772,10 @@ enum AskArahEngine {
             )
         }
 
+        let periodText = "As of \(input.today.stringValue) · WIB"
         let summary = items.isEmpty
             ? noMatchSummary(kind: "inactive goals", subject: query.subject, periodText: "7+ days without activity")
-            : "\(items.count) active goal\(items.count == 1 ? "" : "s") met the 7-day inactivity rule"
+            : "\(items.count) goal\(items.count == 1 ? "" : "s") inactive 7+ days"
 
         var widen: [AskWidenOption] = []
         if let s = query.subject, !s.isEmpty {
@@ -592,10 +784,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: "Goals Needing Attention",
-            periodLabel: "As of \(input.today.stringValue) · WIB",
+            periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: "Inactivity alone does not mean a goal is behind schedule. It checks linked entries, task completions, and progress updates in the goal’s subtree.",
             sections: items.isEmpty ? [] : [AskAnswerSection(id: "attention", title: "Inactive Goals", note: nil, items: items)],
@@ -605,7 +800,7 @@ enum AskArahEngine {
     }
 
     // 3. Priorities (Honors full DateRange — e.g. Wednesday inside "this week"!)
-    private static func answerPriorities(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    private static func answerPriorities(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? DateRange(start: input.today, end: input.today))
         let openPriorities = input.tasks.filter { task in
             guard task.state == .open && !task.isSkipped && task.isPriority else { return false }
@@ -654,7 +849,7 @@ enum AskArahEngine {
         if openPriorities.isEmpty && overdue.isEmpty {
             summary = noMatchSummary(kind: "open priorities or overdue tasks", subject: query.subject, periodText: periodText)
         } else {
-            summary = "\(openPriorities.count) open priorit\(openPriorities.count == 1 ? "y" : "ies") · \(overdue.count) separate overdue task\(overdue.count == 1 ? "" : "s")"
+            summary = "\(openPriorities.count) open priorit\(openPriorities.count == 1 ? "y" : "ies") · \(overdue.count) overdue"
         }
 
         var widen: [AskWidenOption] = []
@@ -672,10 +867,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: isSingleToday ? "Priorities Today" : "Priorities",
             periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: nil,
             sections: sections,
@@ -685,7 +883,7 @@ enum AskArahEngine {
     }
 
     // 4. Achievements (Morning "Yesterday" reflection kept separate!)
-    private static func answerAchieved(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    private static func answerAchieved(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? {
             let y = calendar.addingDays(-1, to: input.today)
             return DateRange(start: y, end: y)
@@ -758,7 +956,7 @@ enum AskArahEngine {
         let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
         let summary = sections.isEmpty
             ? noMatchSummary(kind: "completed tasks or achievement notes", subject: query.subject, periodText: periodText)
-            : "\(completedTasks.count) completed task\(completedTasks.count == 1 ? "" : "s") · \(achievements.count) achievement note\(achievements.count == 1 ? "" : "s")"
+            : "\(completedTasks.count) completed · \(achievements.count) achievement note\(achievements.count == 1 ? "" : "s")"
 
         var widen: [AskWidenOption] = []
         if let range = effectiveRange, range.start == range.end {
@@ -775,10 +973,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: "Achievements",
             periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: nil,
             sections: sections,
@@ -788,7 +989,7 @@ enum AskArahEngine {
     }
 
     // 5. Decisions (Full-set exact count, deduplicated references & goals)
-    private static func answerDecisions(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    private static func answerDecisions(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let effectiveRange: DateRange? = query.allDates ? nil : query.period
         let matching = input.entries.filter { entry in
             guard entry.type == .decision else { return false }
@@ -852,7 +1053,7 @@ enum AskArahEngine {
         let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
         let summary = items.isEmpty
             ? noMatchSummary(kind: "saved decisions", subject: query.subject, periodText: periodText)
-            : "\(items.count) decision\(items.count == 1 ? "" : "s") recorded"
+            : "\(items.count) decision\(items.count == 1 ? "" : "s")"
 
         var widen: [AskWidenOption] = []
         if let range = effectiveRange {
@@ -871,10 +1072,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: query.subject.map { "Decisions · \($0)" } ?? "Decisions",
             periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: relatedRefs.isEmpty ? nil : "References supply background context; only dated Decision entries confirm decisions.",
             sections: sections,
@@ -884,7 +1088,7 @@ enum AskArahEngine {
     }
 
     // 6. Find Reference & Linked Filenames
-    private static func answerFindReference(query: AskQuery, submittedQuestion: String, input: SnapshotInput) -> AskAnswer {
+    private static func answerFindReference(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput) -> AskAnswer {
         let matchingRefs = input.libraryNotes.filter { note in
             matchesSubject(query.subject, texts: [note.title, note.category, note.body])
         }
@@ -934,6 +1138,7 @@ enum AskArahEngine {
         }
 
         let total = matchingRefs.count + matchingFiles.count
+        let periodText = "All years · Saved records"
         let summary = total == 0
             ? noMatchSummary(kind: "references or linked files", subject: query.subject, periodText: "all years")
             : "\(matchingRefs.count) reference\(matchingRefs.count == 1 ? "" : "s") · \(matchingFiles.count) linked file\(matchingFiles.count == 1 ? "" : "s")"
@@ -945,10 +1150,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
             headline: query.subject.map { "References · \($0)" } ?? "Knowledge Base References",
-            periodLabel: "All years · Saved records",
+            periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: "Arah does not read external file contents on disk or OneDrive.",
             sections: sections,
@@ -957,8 +1165,12 @@ enum AskArahEngine {
         )
     }
 
-    // 7. Week / Period Summary (STRICTLY applies subject filter to weekly reflections & next steps too!)
-    private static func answerPeriodSummary(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    // 7. Week / Month / Quarter / Year Summary
+    //    - Applies subject filter strictly to weeklyReflection & weeklyNextSteps.
+    //    - Uses range containment (`range.contains($0.localDay)`) so multi-week summaries
+    //      include EVERY weekly review whose Monday falls within the range!
+    //      (Crossing weeks are assigned once to the period containing their Monday.)
+    private static func answerPeriodSummary(query: AskQuery, rawSubmittedInput: String, isFilterModified: Bool, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? calendar.weekRange(containing: input.today))
 
         let completed = input.tasks.filter {
@@ -985,16 +1197,16 @@ enum AskArahEngine {
             if let range = effectiveRange, !range.contains($0.localDay) { return false }
             return matchesEntry($0, subject: query.subject, input: input)
         }
-        // FIX #2: Apply subject filter to weeklyReflection & weeklyNextSteps BEFORE building sections or excerpts!
         let reviewEntries = input.entries.filter {
             guard ($0.type == .weeklyReflection || $0.type == .weeklyNextSteps),
                   !($0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             else { return false }
             if let range = effectiveRange {
-                guard $0.localDay == range.start else { return false }
+                guard range.contains($0.localDay) else { return false }
             }
             return matchesEntry($0, subject: query.subject, input: input)
         }
+        .sorted { $0.localDay < $1.localDay }
 
         var sections: [AskAnswerSection] = []
         if !completed.isEmpty {
@@ -1013,15 +1225,12 @@ enum AskArahEngine {
             sections.append(AskAnswerSection(
                 id: "wk-review",
                 title: "Saved Weekly Review & Next Steps",
-                note: "Recorded facts above are kept separate from your saved reflection and next steps.",
+                note: "Weeks crossing a month or year boundary are assigned once to the period containing their Monday.",
                 items: reviewEntries.map { entryItem($0) }
             ))
         }
 
-        let periodText = effectiveRange.map {
-            "\(calendar.isoWeek(of: $0.start).label) · \(periodDisplay($0, calendar: calendar))"
-        } ?? "All dates"
-
+        let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
         let summary = sections.isEmpty
             ? noMatchSummary(kind: "records", subject: query.subject, periodText: periodText)
             : "\(completed.count) completed · \(openCommitments.count) open · \(decisions.count) decision\(decisions.count == 1 ? "" : "s") · \(blockers.count) blocker\(blockers.count == 1 ? "" : "s")"
@@ -1042,10 +1251,13 @@ enum AskArahEngine {
         }
 
         return AskAnswer(
-            submittedQuestion: submittedQuestion,
+            rawSubmittedInput: rawSubmittedInput,
             query: query,
-            headline: query.subject.map { "Summary · \($0)" } ?? (effectiveRange == nil ? "All-Time Summary" : "Week Summary"),
+            headline: query.subject.map { "Summary · \($0)" } ?? (effectiveRange == nil ? "All-Time Summary" : "Summary"),
             periodLabel: periodText,
+            displayScopeSummary: AskAnswer.scopeSummary(for: query, periodLabel: periodText),
+            canonicalSummaryPrompt: AskAnswer.canonicalPrompt(for: query, periodLabel: periodText),
+            isFilterModified: isFilterModified,
             summary: summary,
             caveat: nil,
             sections: sections,
