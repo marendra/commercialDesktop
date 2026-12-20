@@ -294,6 +294,8 @@ final class ReviewRegressionTests: XCTestCase {
         await store.completeUnlock(pointer: ptrB, database: dbB, rawKey: keyB, targetGeneration: 2)
         XCTAssertTrue(store.journalDrafts.isEmpty)
         XCTAssertTrue(store.libraryDrafts.isEmpty)
+        let mayQuit = await store.flushDraftsForTermination()
+        XCTAssertFalse(mayQuit, "Vault A's drafts still need protection while B is unlocked")
         await store.lock()
 
         // Re-unlock Vault A -> both drafts restored intact!
@@ -355,6 +357,124 @@ final class ReviewRegressionTests: XCTestCase {
         try await store.exportBackup(to: backupURL, passphrase: pass)
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
         XCTAssertNotNil(store.preferences.lastSuccessfulExportAt)
+        await store.lock()
+    }
+
+    func testSharedJournalReflectionDrafts() async throws {
+        let dir = try makeTempDir("shared-reflections")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manager = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore())
+        let (ptr, db, key) = try manager.createNewVault()
+        let store = AppStore(vaultManager: manager)
+        let day = store.todayDay
+        for type in [EntryType.morningPriority, .weeklyReflection] {
+            _ = try await db.upsertUniqueEntry(localDay: day, type: type, body: "Original", goalIDs: [])
+        }
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+        XCTAssertEqual(store.entries.count, 2)
+        for entry in store.entries {
+            store.updateJournalDraft(entry: entry, body: "Journal edit", goalIDs: [])
+            XCTAssertEqual(store.draft(for: day, type: entry.type).body, "Journal edit")
+            store.updateDraft(day: day, type: entry.type, body: "Latest", goalIDs: [])
+            XCTAssertEqual(store.journalDraft(for: entry).body, "Latest")
+            await store.saveJournalDraft(for: entry)
+            XCTAssertEqual(store.journalSaveStatus(for: entry.id), .saved)
+        }
+        let snapshot = try await db.loadSnapshot(generatingRecurrencesThrough: day)
+        XCTAssertEqual(snapshot.entries.map(\.body), ["Latest", "Latest"])
+        XCTAssertTrue(store.journalDrafts.isEmpty)
+        await store.lock()
+    }
+
+    func testRestoreVersionTwoBackup() async throws {
+        let dir = try makeTempDir("v2-backup")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("legacy.arahbackup")
+        let pass = SensitiveBytes(Array("legacy backup test".utf8))
+        defer { pass.clear() }
+        let source = try SQLCipherConnection.open(url: url, key: .passphrase(pass))
+        try VaultSchema.applyV1(source, createdAt: Date())
+        try VaultSchema.migrateV1ToV2(source)
+        let db = VaultDatabase(connection: source)
+        let now = Date()
+        let note = try await db.saveLibraryNote(LibraryNote(
+            id: UUID(), title: "Legacy", category: "Pricing", body: "Rates",
+            isPinned: true, goalIDs: [], createdAt: now, updatedAt: now
+        ))
+        await db.close()
+        XCTAssertEqual(try BackupService.inspectBackup(url: url, passphrase: pass).schemaVersion, 2)
+        let manager = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore())
+        _ = try manager.restoreIntoNewVault(backupURL: url, passphrase: pass, existingPointer: nil)
+        let (_, restored, key) = try manager.unlockExistingVault()
+        defer { key.clear() }
+        let snap = try await restored.loadSnapshot(generatingRecurrencesThrough: cal.localDay(from: now))
+        XCTAssertEqual(snap.metadata.schemaVersion, 3)
+        XCTAssertEqual(snap.libraryNotes.first?.id, note.id)
+        XCTAssertTrue(snap.entryReferences.isEmpty)
+        await restored.close()
+    }
+
+    func testReferencePinAndDraftDuringSave() async throws {
+        let dir = try makeTempDir("pin")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manager = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore())
+        let (ptr, db, key) = try manager.createNewVault()
+        let store = AppStore(vaultManager: manager)
+        let now = Date()
+        for title in ["A", "B"] {
+            _ = try await db.saveLibraryNote(LibraryNote(
+                id: UUID(), title: title, category: "Pricing", body: "Original", isPinned: false,
+                goalIDs: [], createdAt: now, updatedAt: now
+            ))
+        }
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+        let note = try XCTUnwrap(store.libraryNotes.last)
+        store.savingLibraryIDs.insert(note.id)
+        store.updateLibraryDraft(note: note, title: note.title, category: note.category,
+                                 body: note.body, isPinned: false, goalIDs: [])
+        XCTAssertNotNil(store.libraryDrafts[note.id])
+        store.savingLibraryIDs.remove(note.id)
+        store.updateLibraryDraft(note: note, title: note.title, category: note.category,
+                                 body: note.body, isPinned: true, goalIDs: [])
+        await store.saveLibraryDraft(for: note)
+        XCTAssertEqual(store.libraryNotes.first?.id, note.id)
+        XCTAssertTrue(store.libraryNotes.first?.isPinned == true)
+        await store.lock()
+    }
+
+    func testGoalLinkPreservesReferenceDraftAndSurfacesErrors() async throws {
+        let dir = try makeTempDir("reference-goals")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manager = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore())
+        let (ptr, db, key) = try manager.createNewVault()
+        let now = Date()
+        let goal = try await db.saveGoal(Goal(
+            id: UUID(), parentID: nil, level: .year,
+            periodStart: LocalDay(year: 2027, month: 1, day: 1), periodEnd: LocalDay(year: 2027, month: 12, day: 31),
+            title: "Annual target", purpose: "", successCriterion: "", state: .active, progressMode: .automatic,
+            manualPercent: 0, manualCurrent: 0, manualTarget: 1, sortOrder: 0, isArchived: false, createdAt: now, updatedAt: now
+        ))
+        let note = try await db.saveLibraryNote(LibraryNote(
+            id: UUID(), title: "Rates", category: "Pricing", body: "Original", isPinned: false,
+            goalIDs: [], createdAt: now, updatedAt: now
+        ))
+        let store = AppStore(vaultManager: manager)
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+        store.updateLibraryDraft(note: note, title: note.title, category: note.category,
+                                 body: "Edited", isPinned: false, goalIDs: [])
+        await store.setReferenceGoal(noteID: note.id, goalID: goal.id, linked: true)
+        XCTAssertEqual(store.libraryDraft(for: note).goalIDs, [goal.id])
+        let before = try await db.loadSnapshot(generatingRecurrencesThrough: store.todayDay)
+        XCTAssertEqual(before.libraryNotes.first?.body, "Original")
+        await store.saveLibraryDraft(for: note)
+        let after = try await db.loadSnapshot(generatingRecurrencesThrough: store.todayDay)
+        XCTAssertEqual(after.libraryNotes.first?.body, "Edited")
+        XCTAssertEqual(after.libraryNotes.first?.goalIDs, [goal.id])
+        await store.setReferenceGoal(noteID: note.id, goalID: goal.id, linked: false)
+        XCTAssertEqual(store.libraryNotes.first?.goalIDs, [])
+        await db.close()
+        await store.setReferenceGoal(noteID: note.id, goalID: goal.id, linked: true)
+        XCTAssertNotNil(store.errorMessage)
         await store.lock()
     }
 }

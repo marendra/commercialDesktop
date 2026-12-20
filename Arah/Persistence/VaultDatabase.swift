@@ -7,6 +7,7 @@ struct VaultSnapshot: Sendable {
     var series: [TaskSeries]
     var entries: [Entry]
     var libraryNotes: [LibraryNote]
+    var entryReferences: [UUID: Set<UUID>]
     var linkedFiles: [LinkedFile]
     var events: [EventRecord]
     var preferences: AppPreferences
@@ -85,6 +86,13 @@ actor VaultDatabase {
         let series = try loadSeries(db: db)
         let entries = try loadEntries(db: db)
         let libraryNotes = try loadLibraryNotes(db: db)
+        var references: [UUID: Set<UUID>] = [:]
+        for row in try db.query("SELECT entry_id, library_note_id FROM entry_references;") {
+            if case .text(let a) = row[0], case .text(let b) = row[1],
+               let entry = UUID(uuidString: a), let note = UUID(uuidString: b) {
+                references[entry, default: []].insert(note)
+            }
+        }
         let files = try loadLinkedFiles(db: db)
         let events = try loadEvents(db: db)
         let prefs = try loadPreferences(db: db)
@@ -96,6 +104,7 @@ actor VaultDatabase {
             series: series,
             entries: entries,
             libraryNotes: libraryNotes,
+            entryReferences: references,
             linkedFiles: files,
             events: events,
             preferences: prefs
@@ -816,9 +825,25 @@ actor VaultDatabase {
         return Entry(id: entry.id, localDay: entry.localDay, type: entry.type, body: entry.body, goalIDs: uniqueGoalIDs, createdAt: createdAt, updatedAt: now)
     }
 
-    // MARK: - Library Notes (Cross-Year Reference Docs)
+    // MARK: - References (Cross-Year Reference Docs)
 
-    func saveLibraryNote(_ note: LibraryNote) throws -> LibraryNote {
+    func setReferenceGoal(noteID: UUID, goalID: UUID, linked: Bool) throws {
+        let db = try requireConn()
+        let sql = linked
+            ? "INSERT OR IGNORE INTO library_note_goals(library_note_id, goal_id) VALUES (?, ?);"
+            : "DELETE FROM library_note_goals WHERE library_note_id = ? AND goal_id = ?;"
+        try db.execute(sql, bindings: [.text(noteID.uuidString), .text(goalID.uuidString)])
+    }
+
+    func setReference(entryID: UUID, noteID: UUID, linked: Bool) throws {
+        let db = try requireConn()
+        let sql = linked
+            ? "INSERT OR IGNORE INTO entry_references(entry_id, library_note_id) VALUES (?, ?);"
+            : "DELETE FROM entry_references WHERE entry_id = ? AND library_note_id = ?;"
+        try db.execute(sql, bindings: [.text(entryID.uuidString), .text(noteID.uuidString)])
+    }
+
+    func saveLibraryNote(_ note: LibraryNote, sourceEntryID: UUID? = nil) throws -> LibraryNote {
         let trimmedTitle = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { throw DomainValidationError.emptyTitle }
         let trimmedCategory = note.category.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -852,6 +877,9 @@ actor VaultDatabase {
                 .text(UTCInstantCoder.encode(createdAt)),
                 .text(UTCInstantCoder.encode(now))
             ])
+            if let sourceEntryID {
+                try setReference(entryID: sourceEntryID, noteID: note.id, linked: true)
+            }
             try db.execute("DELETE FROM library_note_goals WHERE library_note_id = ?;", bindings: [.text(note.id.uuidString)])
             for gid in uniqueGoalIDs {
                 try db.execute(
@@ -999,7 +1027,7 @@ actor VaultDatabase {
             if case .text(let idStr) = row[0], let id = UUID(uuidString: idStr),
                case .text(let title) = row[1],
                case .text(let category) = row[2] {
-                results.append(QuickFindResult(id: "library-\(idStr)", kind: .libraryNote, entityID: id, title: title, subtitle: "Library · \(category)", day: nil))
+                results.append(QuickFindResult(id: "library-\(idStr)", kind: .libraryNote, entityID: id, title: title, subtitle: "Reference · \(category)", day: nil))
             }
         }
 

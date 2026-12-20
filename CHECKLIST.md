@@ -2,7 +2,7 @@
 
 ## Current Status: **Phases 1–4 Complete — All Automated Checks Passing**
 
-All code implemented, Swift 6 strict concurrency (`complete`) clean, **17/17 automated tests passing**, **Release build succeeded** with compiled `AppIcon.icns`, and Release binary verified to link zero `/usr/lib/libsqlite3.dylib`.
+All code implemented, Swift 6 strict concurrency (`complete`) clean, **29/29 automated tests passing**, **Release build succeeded** with compiled `AppIcon.icns`, and Release binary verified to link zero `/usr/lib/libsqlite3.dylib`.
 
 ---
 
@@ -60,6 +60,13 @@ All code implemented, Swift 6 strict concurrency (`complete`) clean, **17/17 aut
 - `README.md` written with full signing, build/test, storage location, backup/restore, rollback, and update instructions
 
 ---
+
+## Journal and Knowledge Base
+
+- [x] Group navigation and add a unified Create menu.
+- [x] Share reflection drafts and protect pending edits across lock, restore and quit.
+- [x] Test reference pinning, goal changes, v2 backup restore and v3 link round trips.
+- [ ] Open the main window repeatedly from the menu bar, confirm one window and verify Keep Editing, Save as Reference and navigation in both directions.
 
 ## Remaining Manual Hardware Checks (Owner)
 - [ ] Run signed `Arah` (`⌘R` with your Apple Development team), create vault, add an annual goal + morning entry, lock (`⌘L`), unlock with Touch ID, confirm persistence

@@ -70,16 +70,19 @@ struct JournalView: View {
 
     private var listPane: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Journal").font(.headline)
+                Text("What happened? Record decisions and reflections by date.")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    TextField("Search entries…", text: $searchText)
+                    TextField("Search journal…", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                     Button {
                         store.requestNewNote()
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
-                    .accessibilityLabel("Add note")
+                    .accessibilityLabel("New journal entry")
                 }
 
                 HStack(spacing: 6) {
@@ -121,7 +124,7 @@ struct JournalView: View {
                 ContentUnavailableView(
                     "No Matching Entries",
                     systemImage: "book.pages",
-                    description: Text("Write in Today or click Add Note (⇧⌘N).")
+                    description: Text("Write in Today or click New Journal Entry (⇧⌘N).")
                 )
             } else {
                 List(filteredEntries, selection: selectionBinding) { entry in
@@ -237,15 +240,22 @@ struct JournalView: View {
                             Button("Revert") {
                                 store.discardJournalDraft(entryID: entry.id)
                             }
+                            .disabled(store.savingJournalIDs.contains(entry.id))
                             .controlSize(.regular)
                         }
-                        Button("Save Changes") {
-                            Task { await store.saveJournalDraft(for: entry) }
+                        if !entry.type.isFreeformNote {
+                            Text("Autosaves with Today or Review").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Button("Save Changes") {
+                                Task { await store.saveJournalDraft(for: entry) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.journalDrafts[entry.id] == nil || store.savingJournalIDs.contains(entry.id))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.journalDrafts[entry.id] == nil || store.savingJournalIDs.contains(entry.id))
                     }
 
+                    Divider()
+                    references(for: entry)
                     Divider()
                     LinkedFilesSection(targetType: .entry, targetID: entry.id)
                 }
@@ -257,6 +267,36 @@ struct JournalView: View {
                 systemImage: "text.page",
                 description: Text("Choose a morning reflection, note, or review entry from the list.")
             )
+        }
+    }
+
+    private func references(for entry: Entry) -> some View {
+        let links = store.entryReferences[entry.id] ?? []
+        let available = store.libraryNotes.filter { !links.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Knowledge Base", systemImage: "books.vertical").font(.headline)
+            HStack {
+                Button("Save as Reference…") { store.requestNewLibraryNote(source: entry) }
+                Menu("Link Existing Reference") {
+                    ForEach(available) { note in
+                        Button(note.title) {
+                            Task { await store.setReference(entryID: entry.id, noteID: note.id, linked: true) }
+                        }
+                    }
+                }
+                .fixedSize()
+                .disabled(available.isEmpty)
+            }
+            ForEach(store.libraryNotes.filter { links.contains($0.id) }) { note in
+                HStack {
+                    Button(note.title) { store.openLibraryNote(note.id) }.buttonStyle(.link)
+                    Spacer()
+                    Button("Unlink") {
+                        Task { await store.setReference(entryID: entry.id, noteID: note.id, linked: false) }
+                    }
+                    .controlSize(.small)
+                }
+            }
         }
     }
 }

@@ -36,6 +36,7 @@ enum BackupService {
         "entry_goals",
         "library_notes",
         "library_note_goals",
+        "entry_references",
         "linked_files",
         "events",
         "preferences"
@@ -153,7 +154,7 @@ enum BackupService {
         let source = try SQLCipherConnection.open(url: backupURL, key: .passphrase(passphrase), readOnly: true)
         defer { source.close() }
 
-        let _ = try VaultSchema.validateUntrustedDatabase(source)
+        let meta = try VaultSchema.validateUntrustedDatabase(source)
         try source.verifyIntegrity()
 
         let parent = stagingURL.deletingLastPathComponent()
@@ -171,6 +172,7 @@ enum BackupService {
         try dest.transaction {
             try dest.execute("DELETE FROM vault_metadata;")
             for table in tableCopyOrder {
+                if table == "entry_references" && meta.schemaVersion < 3 { continue }
                 guard let columns = VaultSchema.expectedTables[table] else { continue }
                 let colList = columns.joined(separator: ", ")
                 let placeholders = Array(repeating: "?", count: columns.count).joined(separator: ", ")
@@ -183,6 +185,8 @@ enum BackupService {
                 }
                 copiedCounts[table] = Int64(rows.count)
             }
+            try dest.execute("UPDATE vault_metadata SET value = ? WHERE key = 'schema_version';",
+                             bindings: [.text(String(VaultSchema.currentVersion))])
         }
 
         // Verify staging DB independently before returning.

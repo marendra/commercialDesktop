@@ -49,7 +49,7 @@ final class ArahAppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Unsaved Edits Remain"
-            alert.informativeText = "Some morning, review, Journal, or Library edits have not been saved to the encrypted vault yet. Cancel quitting to save or retry them, or quit and discard them."
+            alert.informativeText = "Some morning, review, Journal, or Knowledge Base edits have not been saved to the encrypted vault yet. Cancel quitting to save or retry them, or quit and discard them."
             alert.addButton(withTitle: "Cancel Quit")
             alert.addButton(withTitle: "Retry Morning Save")
             alert.addButton(withTitle: "Quit and Discard")
@@ -75,7 +75,7 @@ struct ArahApp: App {
     @State private var store = AppStore()
 
     var body: some Scene {
-        WindowGroup("Arah", id: "main") {
+        Window("Arah", id: "main") {
             MainRootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 600)
@@ -91,7 +91,7 @@ struct ArahApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
-                Button("Add Note") {
+                Button("New Journal Entry") {
                     if store.authState == .unlocked { store.requestNewNote() }
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -109,7 +109,7 @@ struct ArahApp: App {
                 Button("Today") { navigate(.today) }.keyboardShortcut("1", modifiers: .command)
                 Button("Week") { navigate(.week) }.keyboardShortcut("2", modifiers: .command)
                 Button("Goals") { navigate(.goals) }.keyboardShortcut("3", modifiers: .command)
-                Button("Library") { navigate(.library) }.keyboardShortcut("6", modifiers: .command)
+                Button("Knowledge Base") { navigate(.library) }.keyboardShortcut("6", modifiers: .command)
                 Button("Journal") { navigate(.journal) }.keyboardShortcut("4", modifiers: .command)
                 Button("Review") { navigate(.review) }.keyboardShortcut("5", modifiers: .command)
                 Divider()

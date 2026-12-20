@@ -308,7 +308,7 @@ enum LinkedFileTargetType: String, CaseIterable, Codable, Sendable {
     case libraryNote = "library_note"
 }
 
-// MARK: - Cross-Year Library Notes (Client GSAs, Playbooks, Reference Docs)
+// MARK: - Cross-Year References (Client GSAs, Playbooks, Reference Docs)
 
 struct LibraryNote: Identifiable, Hashable, Sendable, Codable {
     var id: UUID
@@ -383,7 +383,7 @@ enum QuickFindKind: String, Sendable {
     case goal = "Goal"
     case task = "Task"
     case entry = "Entry"
-    case libraryNote = "Library"
+    case libraryNote = "Knowledge Base"
     case linkedFile = "File"
 }
 

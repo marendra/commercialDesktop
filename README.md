@@ -46,10 +46,21 @@ xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Release \
 otool -L .build/DerivedData/Build/Products/Release/Arah.app/Contents/MacOS/Arah | grep -iE 'sqlite|sqlcipher'
 ```
 
+## Journal and Knowledge Base
+
+Use **Create** to start a task, goal, journal entry or reference.
+
+- **Journal** records what happened on a date. For example, log a client's approval of a pilot as a decision. Morning and review fields autosave across Journal, Today and Review. Use **Save Changes** for standalone entries.
+- **Knowledge Base** keeps information you expect to reuse. For example, save the client's approved pricing as a reference and pin it for quick access.
+
+From Journal, choose **Save as Reference** to copy the current text and goals into a new reference. Review the title and save. The original entry stays in place, and the two texts can change independently. Choose **Link Existing Reference** to connect an existing reference without copying it. Open **Related Journal Entries** from a reference to revisit the original context. Unlinking keeps both records.
+
+Vault schema 3 includes these links in encrypted backups. Existing vaults migrate on open, and version 2 backups remain restorable. Older builds cannot open an upgraded vault. Keep a pre-upgrade backup if you need to return to an older build.
+
 ## Keyboard Shortcuts
 
-- `⌘0` Dashboard · `⌘1` Today · `⌘2` Week · `⌘3` Goals · `⌘4` Journal · `⌘5` Review · `⌘6` Library · `⌘,` Settings
-- `⌘N` New Task · `⇧⌘N` Add Note · `⌘K` Quick Find · `⌘L` Lock Vault · `Esc` Cancel Sheet
+- `⌘0` Dashboard · `⌘1` Today · `⌘2` Week · `⌘3` Goals · `⌘4` Journal · `⌘5` Review · `⌘6` Knowledge Base · `⌘,` Settings
+- `⌘N` New Task · `⇧⌘N` New Journal Entry · `⌘K` Quick Find · `⌘L` Lock Vault · `Esc` Cancel Sheet
 
 ## Where Your Encrypted Data Lives
 

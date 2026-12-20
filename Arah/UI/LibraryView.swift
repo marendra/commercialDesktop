@@ -72,22 +72,25 @@ struct LibraryView: View {
                 store.selectedLibraryNoteID = target
             }
         } message: {
-            Text("You have unsaved edits in this Library note. Discard them to switch notes?")
+            Text("You have unsaved edits in this reference. Discard them to switch references?")
         }
     }
 
     private var listPane: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Knowledge Base").font(.headline)
+                Text("Keep agreements, pricing and playbooks for reuse across years.")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    TextField("Search library (GSA, client, playbook)…", text: $searchText)
+                    TextField("Search references (GSA, client, playbook)…", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                     Button {
                         store.requestNewLibraryNote()
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("New library note")
+                    .accessibilityLabel("New reference")
                 }
                 HStack {
                     Picker("Category", selection: $selectedCategory) {
@@ -110,13 +113,13 @@ struct LibraryView: View {
                     Image(systemName: "books.vertical")
                         .font(.title)
                         .foregroundStyle(.secondary)
-                    Text("No library notes yet")
+                    Text("No references yet")
                         .font(.subheadline.weight(.medium))
                     Text("Keep persistent notes like client GSAs, contracts, pricing, and SOPs accessible from every year's goals.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Add Library Note") {
+                    Button("New Reference") {
                         store.requestNewLibraryNote()
                     }
                     .buttonStyle(.borderedProminent)
@@ -279,9 +282,10 @@ struct LibraryView: View {
                     }
 
                     HStack {
-                        Button("Delete Note", role: .destructive) {
+                        Button("Delete Reference", role: .destructive) {
                             confirmDelete = true
                         }
+                        .disabled(store.savingLibraryIDs.contains(note.id))
                         SaveStatusBadge(status: status) {
                             Task { await store.saveLibraryDraft(for: note) }
                         }
@@ -290,8 +294,9 @@ struct LibraryView: View {
                             Button("Revert") {
                                 store.discardLibraryDraft(noteID: note.id)
                             }
+                            .disabled(store.savingLibraryIDs.contains(note.id))
                         }
-                        Button("Save Note") {
+                        Button("Save Reference") {
                             Task { await store.saveLibraryDraft(for: note) }
                         }
                         .buttonStyle(.borderedProminent)
@@ -299,22 +304,37 @@ struct LibraryView: View {
                     }
 
                     Divider()
+                    let related = store.entries.filter { store.entryReferences[$0.id]?.contains(note.id) == true }
+                    if !related.isEmpty {
+                        Label("Related Journal Entries", systemImage: "book.pages").font(.headline)
+                        ForEach(related) { entry in
+                            Button {
+                                store.openJournalEntry(entry.id)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text("\(entry.localDay.stringValue) · \(entry.type.displayName)")
+                                    Text(store.journalDraft(for: entry).body).lineLimit(2).foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.link)
+                        }
+                        Divider()
+                    }
                     LinkedFilesSection(targetType: .libraryNote, targetID: note.id)
                 }
                 .padding(24)
             }
-            .alert("Delete Library Note?", isPresented: $confirmDelete) {
+            .alert("Delete Reference?", isPresented: $confirmDelete) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
-                    store.discardLibraryDraft(noteID: note.id)
                     Task { await store.deleteLibraryNote(id: note.id) }
                 }
             } message: {
-                Text("This removes the note and its links from Arah. External files on disk or OneDrive are never deleted.")
+                Text("This removes the reference and its links from Arah. External files on disk or OneDrive are never deleted.")
             }
         } else {
             ContentUnavailableView(
-                "Select a Library Note",
+                "Select a Reference",
                 systemImage: "books.vertical",
                 description: Text("Reference notes stay accessible across every year's goals — great for client GSAs, contracts, pricing, and playbooks.")
             )
@@ -388,12 +408,15 @@ struct NewLibraryNoteSheet: View {
     @State private var isPinned = false
     @State private var goalIDs: [UUID] = []
     @State private var errorText: String?
+    @State private var saving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Library Note")
+            Text("New Reference")
                 .font(.title3.weight(.semibold))
-            Text("Stored in your encrypted Library and reusable across goals of every year (e.g., client GSA, contract summary, pricing).")
+            Text(store.referenceSource == nil
+                 ? "Save information you’ll reuse across goals and years."
+                 : "This creates a separate reference linked to the original journal entry. Future edits stay independent.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -430,7 +453,8 @@ struct NewLibraryNoteSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save to Library") {
+                Button("Save Reference") {
+                    saving = true
                     let now = store.clock.now
                     let note = LibraryNote(
                         id: UUID(), title: title, category: category,
@@ -439,10 +463,11 @@ struct NewLibraryNoteSheet: View {
                     )
                     Task {
                         do {
-                            try await store.saveLibraryNote(note)
+                            try await store.saveLibraryNote(note, sourceEntryID: store.referenceSource?.id)
                             store.preselectedLibraryGoalID = nil
                             dismiss()
                         } catch {
+                            saving = false
                             errorText = error.localizedDescription
                         }
                     }
@@ -450,10 +475,17 @@ struct NewLibraryNoteSheet: View {
                 .buttonStyle(.borderedProminent)
             }
         }
+        .disabled(saving)
         .padding(20)
         .frame(width: 520)
         .onAppear {
-            if let pre = store.preselectedLibraryGoalID {
+            if let source = store.referenceSource {
+                let draft = store.journalDraft(for: source)
+                title = String(draft.body.split(whereSeparator: \.isNewline).first?.prefix(80) ?? "")
+                category = "Reference"
+                bodyText = draft.body
+                goalIDs = draft.goalIDs
+            } else if let pre = store.preselectedLibraryGoalID {
                 goalIDs = [pre]
             }
         }

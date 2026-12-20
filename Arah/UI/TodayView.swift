@@ -294,7 +294,7 @@ struct TodayView: View {
                 Button {
                     store.requestNewNote()
                 } label: {
-                    Label("Add Note", systemImage: "square.and.pencil")
+                    Label("New Journal Entry", systemImage: "square.and.pencil")
                 }
                 .controlSize(.small)
             }

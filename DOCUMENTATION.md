@@ -6,8 +6,7 @@
 - **Language & Concurrency:** Swift 6 with `SWIFT_STRICT_CONCURRENCY = complete`
 - **Bundle Identifier:** `com.marendra.arah` (tests: `com.marendra.arah.tests`)
 - **Backup Format:** `.arahbackup` (portable passphrase-encrypted SQLCipher 4)
-- **Codebase Size:** 31 Swift files (28 app + 3 test), 10,776 lines
-- **Current Schema Version:** `2` (auto-migrates `v1 → v2`)
+- **Current Schema Version:** `3` (auto-migrates `v1 → v2 → v3`)
 - **App Icon:** Deep-teal squircle with faceted off-white direction arrow and muted gold pivot dot (`Arah/Assets.xcassets/AppIcon.appiconset`, compiled as `AppIcon.icns`)
 
 ---
@@ -83,8 +82,8 @@ flowchart TB
 
 ### `Arah/Persistence/`
 - `SQLCipherConnection.swift` — Direct Swift 6 wrapper over SQLCipher C API (`sqlite3_key_v2` with zero SQL concatenation, `sqlite3_enable_load_extension(db, 0)`, `PRAGMA cipher_version` 4.x gate, forced schema read, `trusted_schema = OFF`, `foreign_keys = ON`, `temp_store = MEMORY`, `journal_mode = DELETE`, bound parameters, `cipher_integrity_check`, `integrity_check`, `foreign_key_check`).
-- `VaultSchema.swift` — Schema `v1`, `v1 → v2` migration, untrusted backup validator (rejects triggers, views, virtual tables, unexpected tables, missing columns, newer schema versions), and `escapeLikePattern` for literal `LIKE` search.
-- `VaultDatabase.swift` — Single serialized `actor` owning the live `SQLCipherConnection` off the main actor. Handles all CRUD, recursive CTE descendant lookup, append-only `events` written in the same transaction, recurrence lazy generation/skip/future edit, literal search (goals, tasks, entries, library notes, linked files), and transactional table export.
+- `VaultSchema.swift` — Schema `v1`, `v1 → v2 → v3` migration, untrusted backup validator (rejects triggers, views, virtual tables, unexpected tables, missing columns, newer schema versions), and `escapeLikePattern` for literal `LIKE` search.
+- `VaultDatabase.swift` — Single serialized `actor` owning the live `SQLCipherConnection` off the main actor. Handles all CRUD, recursive CTE descendant lookup, append-only `events` written in the same transaction, recurrence lazy generation/skip/future edit, literal search (goals, tasks, entries, references, linked files), and transactional table export.
 - `VaultManager.swift` — Versioned vault directories, atomic `active-vault.json` pointer, rollback retention/discard, interrupted `staging-*` cleanup, and injectable `VaultKeyStoreProtocol`.
 - `BackupService.swift` — Two-connection transactional `.arahbackup` export (verify before atomic replace) and untrusted read-only preview/restore into a fresh staging vault with a new 32-byte local key.
 - `Phase1ProbeRunner.swift` — Disposable-vault verification suite (used by `Phase1VerificationTests`).
@@ -96,11 +95,11 @@ flowchart TB
 ### `Arah/UI/`
 - `MainRootView.swift` — `NavigationSplitView` shell, sidebar, toolbar, global sheets & alerts, lock switching.
 - `LockAndWelcomeView.swift` — First launch, locked, unlocking, missing entitlement (`-34018`), missing key, corrupt vault, missing vault file, plus Restore from Backup and Roll Back buttons.
-- `DashboardView.swift` — Opening summary dashboard (`⌘0`), greeting, quick actions, 4 stat tiles, **Urgent Tasks (Top 5 Near Target)** tile, Active Goals snapshot, Library Notes preview, Today's Schedule.
+- `DashboardView.swift` — Opening summary dashboard (`⌘0`), greeting, quick actions, 4 stat tiles, **Urgent Tasks (Top 5 Near Target)** tile, Active Goals snapshot, References preview, Today's Schedule.
 - `TodayView.swift` — Daily morning coffee workspace (`⌘1`).
 - `WeekView.swift` — Monday–Sunday scheduling grid (`⌘2`) with drag-to-move, horizontal scroll, backlog, all-day tasks, current-time marker, planned minutes/day.
-- `GoalsView.swift` — Expandable goal outline & detail view (`⌘3`) including **Library Notes (All Years)**, Linked Files, and deduplicated timeline (`Direct only` switch).
-- `LibraryView.swift` — Cross-year Library (`⌘6`) with search, category presets, pinning, all-year goal chip picker, linked files, and `NewLibraryNoteSheet`.
+- `GoalsView.swift` — Expandable goal outline & detail view (`⌘3`) including **References (All Years)**, Linked Files, and deduplicated timeline (`Direct only` switch).
+- `LibraryView.swift` — Knowledge Base (`⌘6`) with search, category presets, pinning, all-year goal chip picker, linked files, and `NewLibraryNoteSheet`.
 - `JournalView.swift` — Chronological journal browser & editor (`⌘4`) with date/type/goal filters and clickable links.
 - `ReviewView.swift` — Weekly & Yearly reviews (`⌘5`) with integrated **Plan Next Week** flow (Mon–Fri).
 - `SettingsView.swift` — Reminders, idle lock (`1`/`5`/`15`/`30` min), backup export/restore, rollback management, vault details (`⌘,`).
@@ -111,14 +110,15 @@ flowchart TB
 - `Phase1VerificationTests.swift` (5 tests)
 - `DomainAndPersistenceTests.swift` (6 tests)
 - `AcceptanceTests.swift` (6 tests)
+- `ReviewRegressionTests.swift` (12 tests)
 
 ---
 
-## 4. Database Schema (Version 2)
+## 4. Database Schema (Version 3)
 
 | Table | Purpose | Key Constraints & Indexes |
 | --- | --- | --- |
-| `vault_metadata` | Format ID (`arah-vault`), schema version (`2`), creation time, planning zone | `key` PK |
+| `vault_metadata` | Format ID (`arah-vault`), schema version (`3`), creation time, planning zone | `key` PK |
 | `goals` | Hierarchy (`vision` → `year` → `quarter` → `month` → `week`), period, state, progress | FK `parent_id`, valid period range, `manual_target > 0`, indexed parent & period |
 | `series` | Recurrence templates (`daily`, `weekdays`, `weekly`), weekday mask, `skipped_days_json` | Valid time pair & date range |
 | `tasks` | Actionable items (optional goal, due day, planned day, start/end minutes, priority, recurrence identity) | Valid time pair, unique `(recurrence_id, original_occurrence_day)` partial index |
@@ -126,6 +126,7 @@ flowchart TB
 | `entry_goals` | Many-to-many entry ↔ goal links | Composite PK + reverse index on `goal_id` |
 | `library_notes` *(v2)* | Persistent cross-year reference notes (client GSAs, contracts, pricing, playbooks) | `is_pinned`, indexed `title` & `category` |
 | `library_note_goals` *(v2)* | Many-to-many library note ↔ goal links across **any year** | Composite PK + reverse index on `goal_id` |
+| `entry_references` (v3) | Journal entries ↔ Knowledge Base references | Composite key, cascading link removal, reverse index |
 | `linked_files` | External local & OneDrive file/folder links (display name, last known path, security-scoped bookmark BLOB, note) | `target_type IN ('goal','task','entry','library_note')`, indexed target & name |
 | `events` | Append-only history written in the same transaction as goal/task/schedule mutations | Indexed `event_day`, `entity_id`, `occurred_at` |
 | `preferences` | Reminder choices, idle lock minutes, last successful export timestamp | `key` PK |
@@ -135,6 +136,8 @@ Creates `library_notes` and `library_note_goals`, rebuilds `linked_files` transa
 
 ---
 
+**v2 → v3 migration** adds the entry-to-reference table and updates both version markers in one transaction. Restoring a v2 backup creates an empty link table. New exports include links in the verified row counts.
+
 ## 5. Features & Keyboard Shortcuts
 
 | Shortcut | Screen / Action |
@@ -142,22 +145,24 @@ Creates `library_notes` and `library_note_goals`, rebuilds `linked_files` transa
 | `⌘0` | **Dashboard** (default landing screen after unlock) |
 | `⌘1` | **Today** (morning entry, carryover, yesterday suggestions, priorities, schedule) |
 | `⌘2` | **Week** (Mon–Sun time grid, backlog, all-day row, drag-to-move) |
-| `⌘3` | **Goals** (outline, progress, `Needs attention`, linked files, Library Notes, timeline) |
+| `⌘3` | **Goals** (outline, progress, `Needs attention`, linked files, References, timeline) |
 | `⌘4` | **Journal** (chronological search & filters, clickable links) |
 | `⌘5` | **Review** (Weekly & Yearly review + integrated **Plan Next Week**) |
-| `⌘6` | **Library** (cross-year reference docs: Client GSAs, Playbooks, Contracts, Pricing) |
+| `⌘6` | **Knowledge Base** (cross-year reference docs: Client GSAs, Playbooks, Contracts, Pricing) |
 | `⌘,` | **Settings** (reminders, idle lock, encrypted backup/restore, rollback) |
 | `⌘N` | New Task |
-| `⇧⌘N` | Add Note |
-| `⌘K` | Quick Find (goals, tasks, entries, library notes, linked files) |
+| `⇧⌘N` | New Journal Entry |
+| `⌘K` | Quick Find (goals, tasks, entries, references, linked files) |
 | `⌘L` | Lock Vault immediately |
 | `Esc` | Cancel open sheet |
 
 ### Key Workflows Built
+- **Journal and Knowledge Base** — Save as Reference copies the current text and goal links and attaches the original entry in the same transaction. Link Existing Reference and Unlink change only the relationship. The database and internal Swift types retain their existing Library names.
+- **Draft safety** — Morning and review edits share the same autosave draft in Journal, Today and Review. Standalone entries and references have explicit saves. Lock retains pending editor drafts in memory by vault. Resolve them before switching vaults or exporting. Quitting checks retained edits across vaults.
 - **Opening Dashboard & Top 5 Urgent Tasks:** Shows overdue items first (earliest due date), then upcoming due dates, then near-term priorities/planned tasks within 7 days — capped at 5 with countdown pills (`5d overdue`, `Due today`, `Due tomorrow`, `In 2d`) and one-click completion.
 - **Morning Coffee Flow:** Three separate multiline fields with independent goal links, read-only yesterday completion suggestions (insert on request), `Create task` from text, 400ms debounced autosave with visible `Saved` / `Saving…` / `Save failed` state, and failed drafts kept strictly in private process memory across forced lock until re-auth and retry.
 - **Sunday Afternoon Weekly Review:** Integrated **Plan Next Week** flow moves remaining commitments directly onto Mon–Fri of the upcoming week and lets you add new priorities without bouncing to Week view.
-- **Cross-Year Library Notes:** Attach reusable docs (e.g., signed client GSAs + summary notes) to goals from any year (`2026`, `2027`, archived or active), open/link/unlink straight from any goal detail view, search via `⌘K`, and carry them cleanly in encrypted `.arahbackup` files.
+- **Cross-Year References:** Attach reusable docs (e.g., signed client GSAs + summary notes) to goals from any year (`2026`, `2027`, archived or active), open/link/unlink straight from any goal detail view, search via `⌘K`, and carry them cleanly in encrypted `.arahbackup` files.
 - **Linked Local & OneDrive Files:** Attach via `NSOpenPanel` or drag-and-drop; **Open**, **Reveal in Finder**, **Relink**, and **Unlink** (database link only, never deletes files). Missing/cross-Mac bookmarks gracefully show **`Missing on this Mac — Relink`**.
 
 ---
@@ -185,8 +190,8 @@ All automated checks were executed on this Mac using the shared `Arah` scheme:
 
 - **Debug Unit, Integration & Acceptance Suite:**
   `xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO test`
-  - **Result:** **17/17 PASSED** in `1.89s` (0 failures)
-  - Coverage includes: SQLCipher 4 runtime & encrypted header, wrong key/passphrase rejection, plain `/usr/bin/sqlite3` rejection, truncated & trigger-injected backup rejection, invalid bookmark handling, Keychain `-34018`/cancel error mapping, GanoAi 2027 vertical slice & timeline deduplication, progress weighting/cycles/7-day `Needs attention`, ISO W53 (`28 Dec 2026–3 Jan 2027`) + leap day + Jakarta midnight, overlap vs adjacent blocks, recurrence lazy generation/skip/`thisAndFuture`, blank morning draft skip + rapid edit flush, task reopen distinct count & event history, subtree move preservation, **Top 5 Urgent Tasks ranking**, and **schema `v1 → v2` migration + cross-year Library Notes + backup/restore**.
+  - **Result:** **29/29 PASSED** (0 failures)
+  - Coverage includes: SQLCipher 4 runtime & encrypted header, wrong key/passphrase rejection, plain `/usr/bin/sqlite3` rejection, truncated & trigger-injected backup rejection, invalid bookmark handling, Keychain `-34018`/cancel error mapping, GanoAi 2027 vertical slice & timeline deduplication, progress weighting/cycles/7-day `Needs attention`, ISO W53 (`28 Dec 2026–3 Jan 2027`) + leap day + Jakarta midnight, overlap vs adjacent blocks, recurrence lazy generation/skip/`thisAndFuture`, blank morning draft skip + rapid edit flush, task reopen distinct count & event history, subtree move preservation, **Top 5 Urgent Tasks ranking**, and **schema `v1 → v2 → v3` migration + cross-year References + backup/restore**.
 - **Release Build:**
   `xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build`
   - **Result:** **SUCCEEDED** (universal `arm64` + `x86_64`), `AppIcon.icns` verified (`65 KB`).
@@ -198,6 +203,6 @@ All automated checks were executed on this Mac using the shared `Arah` scheme:
 
 ## 8. Remaining Manual Hardware Drills (Owner)
 
-- Signed full-app launch (`⌘R` with Apple Development team): create vault, add annual goal, add morning entry & Library note, lock (`⌘L`), unlock with Touch ID, restart app, confirm persistence.
+- Signed full-app launch (`⌘R` with Apple Development team): create vault, add annual goal, add morning entry & reference, lock (`⌘L`), unlock with Touch ID, restart app, confirm persistence.
 - Export `.arahbackup` and test restoring on a second Mac or isolated macOS user profile, including **`Missing on this Mac — Relink`** for OneDrive/local files and rollback.
 - Enable Morning/Weekly reminders in Settings to verify macOS notification permission prompt and generic lock-screen text.

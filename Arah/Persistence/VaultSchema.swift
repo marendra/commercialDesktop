@@ -27,7 +27,7 @@ enum VaultSchemaError: LocalizedError, Sendable {
 }
 
 enum VaultSchema {
-    static let currentVersion: Int64 = 2
+    static let currentVersion: Int64 = 3
 
     static let expectedTables: [String: [String]] = [
         "vault_metadata": ["key", "value"],
@@ -55,6 +55,7 @@ enum VaultSchema {
         "library_notes": [
             "id", "title", "category", "body", "is_pinned", "created_at", "updated_at"
         ],
+        "entry_references": ["entry_id", "library_note_id"],
         "library_note_goals": ["library_note_id", "goal_id"],
         "linked_files": [
             "id", "target_type", "target_id", "display_name", "last_known_path",
@@ -79,6 +80,21 @@ enum VaultSchema {
         }
         if current == 1 {
             try migrateV1ToV2(conn)
+            current = 2
+        }
+        if current == 2 {
+            try conn.transaction {
+                try conn.executeScript("""
+                    CREATE TABLE entry_references (
+                        entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+                        library_note_id TEXT NOT NULL REFERENCES library_notes(id) ON DELETE CASCADE,
+                        PRIMARY KEY (entry_id, library_note_id)
+                    );
+                    CREATE INDEX idx_reference_entries ON entry_references(library_note_id);
+                    UPDATE vault_metadata SET value = '3' WHERE key = 'schema_version';
+                    """)
+                try conn.setUserVersion(3)
+            }
         }
     }
 
@@ -131,8 +147,7 @@ enum VaultSchema {
     }
 
     static func applyLatest(_ conn: SQLCipherConnection, createdAt: Date) throws {
-        try applyV1(conn, createdAt: createdAt)
-        try migrateV1ToV2(conn)
+        try migrateIfNeeded(conn, createdAt: createdAt)
     }
 
     static func applyV1(_ conn: SQLCipherConnection, createdAt: Date) throws {
@@ -292,6 +307,9 @@ enum VaultSchema {
     /// Validates an untrusted database (e.g. backup opened read-only) for executable objects,
     /// format marker, supported schema version, required tables, and required columns.
     static func validateUntrustedDatabase(_ conn: SQLCipherConnection) throws -> VaultMetadata {
+        let version = try conn.userVersion()
+        var requiredTables = expectedTables
+        if version < 3 { requiredTables.removeValue(forKey: "entry_references") }
         // Reject triggers, views, and unexpected virtual tables.
         let objects = try conn.query("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%';")
         for row in objects {
@@ -305,14 +323,14 @@ enum VaultSchema {
                 if case .text(let createSQL) = row[2], createSQL.uppercased().contains("VIRTUAL TABLE") {
                     throw VaultSchemaError.unexpectedSchemaObject(name: name, type: "virtual table")
                 }
-                if expectedTables[name] == nil {
+                if requiredTables[name] == nil {
                     throw VaultSchemaError.unexpectedSchemaObject(name: name, type: "unexpected table")
                 }
             }
         }
 
         // Verify all expected tables and columns exist.
-        for (table, requiredColumns) in expectedTables {
+        for (table, requiredColumns) in requiredTables {
             let exists = try conn.querySingleInt64(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?;",
                 bindings: [.text(table)]
@@ -332,7 +350,6 @@ enum VaultSchema {
             }
         }
 
-        let version = try conn.userVersion()
         if version > currentVersion {
             throw VaultSchemaError.unsupportedNewerVersion(version)
         }

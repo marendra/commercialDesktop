@@ -58,7 +58,7 @@ struct DashboardView: View {
                         .frame(maxWidth: .infinity)
                 }
 
-                // Bottom 2-column grid: Library Notes + Today's Schedule
+                // Bottom 2-column grid: References + Today's Schedule
                 HStack(alignment: .top, spacing: 16) {
                     libraryTile
                         .frame(maxWidth: .infinity)
@@ -100,7 +100,7 @@ struct DashboardView: View {
                 Button {
                     store.requestNewLibraryNote()
                 } label: {
-                    Label("Library Note", systemImage: "books.vertical")
+                    Label("New Reference", systemImage: "books.vertical")
                 }
             }
         }
@@ -155,7 +155,7 @@ struct DashboardView: View {
             }
 
             statTile(
-                title: "Library Notes",
+                title: "References",
                 value: "\(store.libraryNotes.count)",
                 subtitle: "Reusable across years",
                 icon: "books.vertical",
@@ -380,10 +380,10 @@ struct DashboardView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("Library Notes (All Years)", systemImage: "books.vertical")
+                    Label("References (All Years)", systemImage: "books.vertical")
                         .font(.headline)
                     Spacer()
-                    Button("Open Library") {
+                    Button("Open Knowledge Base") {
                         store.selectedSection = .library
                     }
                     .buttonStyle(.borderless)

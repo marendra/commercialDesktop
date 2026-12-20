@@ -229,7 +229,7 @@ final class AcceptanceTests: XCTestCase {
         ])
     }
 
-    func testSchemaV1ToV2MigrationAndCrossYearLibraryNotes() async throws {
+    func testSchemaV1ToV3MigrationAndReferenceRoundTrip() async throws {
         let dir = try makeTempDir("v1-v2-library")
         let dirB = try makeTempDir("v2-restore")
         let backupURL = dir.appendingPathComponent("Arah-v2.arahbackup")
@@ -263,13 +263,18 @@ final class AcceptanceTests: XCTestCase {
         XCTAssertEqual(try v1Conn.userVersion(), 1)
         v1Conn.close()
 
-        // Reopen with VaultDatabase (auto-migrates v1 -> v2)
+        // Reopen with VaultDatabase (auto-migrates v1 -> v2 -> v3)
         let db = try VaultDatabase.openExisting(url: dbURL, rawKey: rawKey, calendar: cal, clock: FixedClock(now: now))
+        let entry = try await db.saveFreeformEntry(Entry(
+            id: UUID(), localDay: cal.localDay(from: now), type: .decision, body: "Approved",
+            goalIDs: [], createdAt: now, updatedAt: now
+        ))
         let gsa = try await db.saveLibraryNote(LibraryNote(
             id: UUID(), title: "Acme Corp — Client GSA", category: "Client GSA",
             body: "Key SLA clauses & annual renewal terms.", isPinned: true,
             goalIDs: [g2026ID, g2027ID], createdAt: now, updatedAt: now
-        ))
+        ), sourceEntryID: entry.id)
+        try await db.setReference(entryID: entry.id, noteID: gsa.id, linked: true)
         _ = try await db.saveLinkedFile(LinkedFile(
             id: UUID(), targetType: .libraryNote, targetID: gsa.id,
             displayName: "Acme-GSA-Signed.pdf", lastKnownPath: "/Users/test/OneDrive/Acme-GSA-Signed.pdf",
@@ -277,7 +282,7 @@ final class AcceptanceTests: XCTestCase {
         ))
 
         let snap = try await db.loadSnapshot(generatingRecurrencesThrough: LocalDay(year: 2027, month: 2, day: 1))
-        XCTAssertEqual(snap.metadata.schemaVersion, 2)
+        XCTAssertEqual(snap.metadata.schemaVersion, 3)
         XCTAssertEqual(snap.libraryNotes.count, 1)
         XCTAssertEqual(Set(snap.libraryNotes.first?.goalIDs ?? []), Set([g2026ID, g2027ID]))
         XCTAssertEqual(snap.linkedFiles.count, 2) // Legacy.pdf preserved + Acme-GSA-Signed.pdf
@@ -300,6 +305,12 @@ final class AcceptanceTests: XCTestCase {
         let (_, dbB, keyB) = try mgrB.unlockExistingVault()
         defer { keyB.clear() }
         let snapB = try await dbB.loadSnapshot(generatingRecurrencesThrough: LocalDay(year: 2027, month: 2, day: 1))
+        XCTAssertEqual(snapB.entryReferences[entry.id], [gsa.id])
+        try await dbB.setReference(entryID: entry.id, noteID: gsa.id, linked: false)
+        let unlinked = try await dbB.loadSnapshot(generatingRecurrencesThrough: entry.localDay)
+        XCTAssertTrue(unlinked.entryReferences.isEmpty)
+        XCTAssertEqual(unlinked.entries.first?.id, entry.id)
+        XCTAssertEqual(unlinked.libraryNotes.first?.id, gsa.id)
         await dbB.close()
         XCTAssertEqual(snapB.libraryNotes.count, 1)
         XCTAssertEqual(snapB.libraryNotes.first?.title, "Acme Corp — Client GSA")

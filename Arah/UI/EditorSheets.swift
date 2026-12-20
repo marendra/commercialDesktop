@@ -513,7 +513,7 @@ struct NewNoteSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add Note").font(.title3.weight(.semibold))
+            Text("New Journal Entry").font(.title3.weight(.semibold))
             if let errorText {
                 Text(errorText).font(.caption).foregroundStyle(.red)
             }
@@ -541,7 +541,7 @@ struct NewNoteSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Note") {
+                Button("Save Entry") {
                     let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { return }
                     let now = store.clock.now
@@ -752,7 +752,7 @@ struct RestoreBackupSheet: View {
             if let p = preview {
                 GroupBox("Backup Preview") {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Goals: \(p.goalCount) · Tasks: \(p.taskCount) · Entries: \(p.entryCount) · Library: \(p.libraryNoteCount) · Files: \(p.linkedFileCount) · Events: \(p.eventCount)")
+                        Text("Goals: \(p.goalCount) · Tasks: \(p.taskCount) · Entries: \(p.entryCount) · References: \(p.libraryNoteCount) · Files: \(p.linkedFileCount) · Events: \(p.eventCount)")
                             .font(.callout.monospacedDigit())
                         if let earliest = p.earliestDay, let latest = p.latestDay {
                             Text("Date range: \(earliest.stringValue) to \(latest.stringValue)")

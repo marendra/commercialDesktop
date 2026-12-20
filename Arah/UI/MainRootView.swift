@@ -34,24 +34,32 @@ struct MainRootView: View {
         }
     }
 
+    private func navigationRows(_ sections: [NavigationSection]) -> some View {
+        ForEach(sections) { section in
+            HStack {
+                Label(section.rawValue, systemImage: section.systemImage)
+                Spacer()
+                if (section == .journal && !store.journalDrafts.isEmpty) ||
+                    (section == .library && !store.libraryDrafts.isEmpty) {
+                    Circle().fill(Color.orange).frame(width: 6, height: 6)
+                        .accessibilityLabel("Unsaved changes")
+                }
+            }
+            .tag(section)
+        }
+    }
+
     private var unlockedWorkspace: some View {
         NavigationSplitView {
-            List(NavigationSection.allCases, selection: Bindable(store).selectedSection) { section in
-                HStack {
-                    Label(section.rawValue, systemImage: section.systemImage)
-                    Spacer()
-                    if (section == .journal && !store.journalDrafts.isEmpty) ||
-                       (section == .library && !store.libraryDrafts.isEmpty) {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel("Unsaved changes")
-                    }
-                }
-                .tag(section)
+            List(selection: Bindable(store).selectedSection) {
+                Section("Workspace") { navigationRows([.dashboard, .today, .week]) }
+                Section("Direction") { navigationRows([.goals]) }
+                Section("Reflection") { navigationRows([.journal, .review]) }
+                Section("Knowledge") { navigationRows([.library]) }
+                Section { navigationRows([.settings]) }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 240)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 240)
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     Button {
@@ -91,19 +99,20 @@ struct MainRootView: View {
                     }
                     .help("Quick Find (⌘K)")
 
-                    Button {
-                        store.requestNewNote()
+                    Menu {
+                        Button("New Task", systemImage: "checkmark.circle") { store.requestNewTask() }
+                        Button("New Goal", systemImage: "target") {
+                            store.newGoalParentID = nil
+                            store.newGoalLevel = .year
+                            store.showNewGoalSheet = true
+                        }
+                        Divider()
+                        Button("New Journal Entry", systemImage: "book.pages") { store.requestNewNote() }
+                        Button("New Reference", systemImage: "books.vertical") { store.requestNewLibraryNote() }
                     } label: {
-                        Label("Add Note", systemImage: "square.and.pencil")
+                        Label("Create", systemImage: "plus")
                     }
-                    .help("Add Note (⇧⌘N)")
-
-                    Button {
-                        store.requestNewTask()
-                    } label: {
-                        Label("New Task", systemImage: "plus")
-                    }
-                    .help("New Task (⌘N)")
+                    .help("Create a task, goal, journal entry or reference")
                 }
             }
         }

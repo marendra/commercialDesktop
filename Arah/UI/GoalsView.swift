@@ -168,7 +168,7 @@ struct GoalsView: View {
                     Button("Edit / Move") {
                         store.editingGoal = goal
                     }
-                    Button("Add Note") {
+                    Button("New Journal Entry") {
                         store.requestNewNote(goalID: goal.id)
                     }
                     Button("Add Task") {
@@ -224,7 +224,7 @@ struct GoalsView: View {
                 // Linked Files
                 LinkedFilesSection(targetType: .goal, targetID: goal.id)
 
-                // Cross-Year Library Notes (Client GSAs, Playbooks, Reference Docs)
+                // Cross-Year References (Client GSAs, Playbooks, Reference Docs)
                 goalLibraryNotesSection(goal)
 
                 // Direct Children
@@ -346,19 +346,18 @@ struct GoalsView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Library Notes (All Years)", systemImage: "books.vertical")
+                Label("References (All Years)", systemImage: "books.vertical")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if !unlinked.isEmpty {
                     Menu {
                         ForEach(unlinked) { note in
                             Button {
-                                var updated = note
-                                updated.goalIDs.append(goal.id)
-                                Task { try? await store.saveLibraryNote(updated) }
+                                Task { await store.setReferenceGoal(noteID: note.id, goalID: goal.id, linked: true) }
                             } label: {
                                 Text("\(note.category): \(note.title)")
                             }
+                            .disabled(store.savingLibraryIDs.contains(note.id))
                         }
                     } label: {
                         Label("Link Existing", systemImage: "link")
@@ -368,7 +367,7 @@ struct GoalsView: View {
                 Button {
                     store.requestNewLibraryNote(goalID: goal.id)
                 } label: {
-                    Label("New Note", systemImage: "plus")
+                    Label("New Reference", systemImage: "plus")
                 }
                 .controlSize(.small)
             }
@@ -405,15 +404,14 @@ struct GoalsView: View {
 
                         if note.goalIDs.contains(goal.id) {
                             Button {
-                                var updated = note
-                                updated.goalIDs.removeAll { $0 == goal.id }
-                                Task { try? await store.saveLibraryNote(updated) }
+                                Task { await store.setReferenceGoal(noteID: note.id, goalID: goal.id, linked: false) }
                             } label: {
                                 Image(systemName: "xmark.circle")
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("Unlink from this goal (keeps note in Library)")
+                            .disabled(store.savingLibraryIDs.contains(note.id))
+                            .help("Unlink from this goal (keeps note in Knowledge Base)")
                         }
                     }
                     .padding(8)
