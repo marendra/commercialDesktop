@@ -36,6 +36,7 @@
 		6456A97DF04F731671E3CE97 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 273055C84A39CA51FB9D36BC /* KeychainStore.swift */; };
 		68BD88E1A7853B690B3D0D98 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BE38D5B201642BAE3B7F11C /* SettingsView.swift */; };
 		6BF5C50AF8325CDC43C825C3 /* EditorSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAFB02D333DA537D9EAF9AF /* EditorSheets.swift */; };
+		6DC608A1A19A4D707F286A49 /* AutoBackupCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55890804A7A56462AD5DC442 /* AutoBackupCoordinator.swift */; };
 		6EADA90219A8730977276DE6 /* VaultDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D2D5B873851FCC8420E703B /* VaultDatabase.swift */; };
 		6F09FE70ABA44E86F113CF18 /* VaultSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55F311C491042F1A57513568 /* VaultSchema.swift */; };
 		6FD34C5B83D9BD5B54B6AF25 /* VoiceReflectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD82FA981464734D6E3AC5F4 /* VoiceReflectionView.swift */; };
@@ -44,7 +45,9 @@
 		7867B466592A4BFC6CC89A6E /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C27579C6FF135F53E537F6 /* TodayView.swift */; };
 		824024D5C1B63079D79C0C01 /* ReminderNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A182D461678383059F5F10A /* ReminderNotificationService.swift */; };
 		988654AA6C98693EE2BB41D3 /* AskArahSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35650B402CFDEA3E38C86D0F /* AskArahSession.swift */; };
+		A858FF17AA223A37B6257D8A /* AutoBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66DFC55654D8FF62A3A9025D /* AutoBackupService.swift */; };
 		A88717CF7A562428F0BB109E /* VoiceReflection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833D795353E1280CF901B809 /* VoiceReflection.swift */; };
+		BC058D41DE5516225F3E5AC9 /* AutoBackupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5994B2D46B80C9861F6A8127 /* AutoBackupTests.swift */; };
 		CCC831EB5B7C1F4C3B9814E7 /* VaultManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA4B1747D727B6FC8F63406 /* VaultManager.swift */; };
 		D61CACBEBB0AB9A1B27179C9 /* JournalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723006FEEAC8D949C0A1F26E /* JournalView.swift */; };
 		D6A9AC95E4FE82167B2825E7 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68E5E1F8D0F878091BE6C120 /* Models.swift */; };
@@ -83,10 +86,13 @@
 		3C56D2363936C55BB2A7567C /* LockAndWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockAndWelcomeView.swift; sourceTree = "<group>"; };
 		4C4DF45B34881F15D3098ADD /* WeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekView.swift; sourceTree = "<group>"; };
 		527E8ECF70FBD93E87BB6B9D /* ArahMenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArahMenuBarView.swift; sourceTree = "<group>"; };
+		55890804A7A56462AD5DC442 /* AutoBackupCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoBackupCoordinator.swift; sourceTree = "<group>"; };
 		55F311C491042F1A57513568 /* VaultSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSchema.swift; sourceTree = "<group>"; };
+		5994B2D46B80C9861F6A8127 /* AutoBackupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoBackupTests.swift; sourceTree = "<group>"; };
 		5D2D5B873851FCC8420E703B /* VaultDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultDatabase.swift; sourceTree = "<group>"; };
 		6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewRegressionTests.swift; sourceTree = "<group>"; };
 		62BEDD18894F80B0E3BFBD12 /* MainRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainRootView.swift; sourceTree = "<group>"; };
+		66DFC55654D8FF62A3A9025D /* AutoBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoBackupService.swift; sourceTree = "<group>"; };
 		68E5E1F8D0F878091BE6C120 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		6F3B63D9637B46D761D861F6 /* AskArahTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArahTests.swift; sourceTree = "<group>"; };
 		723006FEEAC8D949C0A1F26E /* JournalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalView.swift; sourceTree = "<group>"; };
@@ -175,6 +181,7 @@
 				378E7818041A71BAF0E2BE57 /* ArahApp.swift */,
 				9FEB115715376A18FD2AB65B /* ArahShortcuts.swift */,
 				35650B402CFDEA3E38C86D0F /* AskArahSession.swift */,
+				55890804A7A56462AD5DC442 /* AutoBackupCoordinator.swift */,
 				E9E6F3706BDD10DA5B4DE07D /* VoiceCaptureSession.swift */,
 				833D795353E1280CF901B809 /* VoiceReflection.swift */,
 			);
@@ -193,6 +200,7 @@
 		A3AA299FE808DEFB7E39D080 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				66DFC55654D8FF62A3A9025D /* AutoBackupService.swift */,
 				FB0A1DD1E9641CE495248EC3 /* LaunchAtLoginService.swift */,
 				E1A02BB4EDD893479574B59C /* LockLifecycleMonitor.swift */,
 				9A182D461678383059F5F10A /* ReminderNotificationService.swift */,
@@ -206,6 +214,7 @@
 			children = (
 				B605912B5C50A40019F3A38D /* AcceptanceTests.swift */,
 				6F3B63D9637B46D761D861F6 /* AskArahTests.swift */,
+				5994B2D46B80C9861F6A8127 /* AutoBackupTests.swift */,
 				9B43BDA18A41D86468D696CC /* DomainAndPersistenceTests.swift */,
 				807C1985195E9527F21E0D53 /* Phase1VerificationTests.swift */,
 				6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */,
@@ -365,6 +374,8 @@
 				30FB4D8878C19E83BDFC48C8 /* AskArahEngine.swift in Sources */,
 				988654AA6C98693EE2BB41D3 /* AskArahSession.swift in Sources */,
 				3FE1EF3E1780E15F8152B01F /* AskArahView.swift in Sources */,
+				6DC608A1A19A4D707F286A49 /* AutoBackupCoordinator.swift in Sources */,
+				A858FF17AA223A37B6257D8A /* AutoBackupService.swift in Sources */,
 				442C1485D8350D39A39737A4 /* BackupService.swift in Sources */,
 				26E905A8AE30B8E3437247F6 /* DashboardView.swift in Sources */,
 				71826DBF7EE183047D40BEF5 /* DomainLogic.swift in Sources */,
@@ -407,6 +418,7 @@
 			files = (
 				4EE9548A526291D539043E4C /* AcceptanceTests.swift in Sources */,
 				4EF8AB9436403AE38F20DF31 /* AskArahTests.swift in Sources */,
+				BC058D41DE5516225F3E5AC9 /* AutoBackupTests.swift in Sources */,
 				76516FFE82E829F459BD9662 /* DomainAndPersistenceTests.swift in Sources */,
 				05B453E194F7886F2146D75E /* Phase1VerificationTests.swift in Sources */,
 				3B1B0919587975D7EC2A50C9 /* ReviewRegressionTests.swift in Sources */,

@@ -5,6 +5,14 @@ struct SettingsView: View {
     @State private var confirmDiscardRollback = false
     @State private var launchStatus: LaunchAtLoginStatus = LaunchAtLoginService.currentStatus
     @State private var launchError: String?
+    @State private var showAutoBackupSetupSheet = false
+    @State private var pendingFolderBookmark: Data?
+    @State private var pendingFolderPath: String?
+    @State private var isChangingAutoBackupPassphrase = false
+    @State private var autoBackupPass1 = ""
+    @State private var autoBackupPass2 = ""
+    @State private var autoBackupSheetError: String?
+    @State private var confirmDisableAutoBackup = false
 
     var body: some View {
         ScrollView {
@@ -14,6 +22,7 @@ struct SettingsView: View {
 
                 remindersSection
                 securitySection
+                autoBackupSection
                 backupSection
                 storageInfoSection
             }
@@ -126,6 +135,249 @@ struct SettingsView: View {
             }
             .padding(8)
         }
+    }
+
+    private var autoBackupSection: some View {
+        GroupBox("Automatic Encrypted Backup (Cloud Folder Ready)") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.autoBackupConfig.isEnabled ? "Enabled" : "Off")
+                            .font(.callout.weight(.semibold))
+                        Text("Writes a verified .muhasabahbackup to your chosen folder (e.g., iCloud Drive or OneDrive) only when data changed.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    autoBackupStatusPill
+                }
+
+                if store.autoBackupConfig.isEnabled {
+                    Divider()
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder")
+                            .foregroundStyle(.teal)
+                        Text(store.autoBackupConfig.folderDisplayPath ?? "No folder selected")
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("Change Folder…") { pickAutoBackupFolder(replacingExisting: true) }
+                            .controlSize(.small)
+                        if let path = store.autoBackupConfig.folderDisplayPath {
+                            Button("Reveal") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+
+                    HStack(spacing: 16) {
+                        Picker("Interval", selection: Binding(
+                            get: { store.autoBackupConfig.intervalMinutes },
+                            set: { minutes in
+                                try? store.updateAutoBackupSchedule(intervalMinutes: minutes, retentionCount: store.autoBackupConfig.retentionCount)
+                            }
+                        )) {
+                            Text("15 min").tag(15)
+                            Text("30 min").tag(30)
+                            Text("60 min").tag(60)
+                        }
+                        .frame(maxWidth: 180)
+
+                        Picker("Keep last", selection: Binding(
+                            get: { store.autoBackupConfig.retentionCount },
+                            set: { keep in
+                                try? store.updateAutoBackupSchedule(intervalMinutes: store.autoBackupConfig.intervalMinutes, retentionCount: keep)
+                            }
+                        )) {
+                            Text("5 copies").tag(5)
+                            Text("10 copies").tag(10)
+                            Text("20 copies").tag(20)
+                        }
+                        .frame(maxWidth: 180)
+
+                        Spacer()
+                    }
+
+                    HStack {
+                        Text("Last auto-backup:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let last = store.autoBackupConfig.lastAutoBackupAt {
+                            Text(store.calendar.formatInstantShort(last))
+                                .font(.caption.monospacedDigit())
+                        } else {
+                            Text("Not yet run")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        Spacer()
+                    }
+
+                    if let err = store.autoBackupErrorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { _ = await store.performAutoBackupNow(onlyIfChanged: false) }
+                        } label: {
+                            if store.isAutoBackingUp {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label("Back Up Now", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!store.canRunAutoBackupNow)
+
+                        Button(store.autoBackupPassphrase == nil ? "Enter Passphrase…" : "Change Passphrase…") {
+                            isChangingAutoBackupPassphrase = true
+                            autoBackupPass1 = ""
+                            autoBackupPass2 = ""
+                            autoBackupSheetError = nil
+                            showAutoBackupSetupSheet = true
+                        }
+
+                        Spacer()
+
+                        Button("Turn Off", role: .destructive) {
+                            confirmDisableAutoBackup = true
+                        }
+                    }
+
+                    Text("The backup passphrase is stored separately in your local Keychain (not synced to iCloud). Keep a copy in Apple Passwords or 1Password for restoring on a new Mac.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        pickAutoBackupFolder(replacingExisting: false)
+                    } label: {
+                        Label("Set Up Automatic Backup…", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(8)
+        }
+        .sheet(isPresented: $showAutoBackupSetupSheet) {
+            autoBackupPassphraseSheet
+        }
+        .confirmationDialog(
+            "Turn off automatic backup?",
+            isPresented: $confirmDisableAutoBackup,
+            titleVisibility: .visible
+        ) {
+            Button("Turn Off", role: .destructive) {
+                try? store.disableAutoBackup()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes the saved backup passphrase from this Mac's Keychain. Existing .muhasabahbackup files stay untouched.")
+        }
+    }
+
+    @ViewBuilder
+    private var autoBackupStatusPill: some View {
+        switch store.autoBackupStatus {
+        case .disabled:
+            StatusPill(text: "Off", color: .secondary)
+        case .needsPassphrase:
+            StatusPill(text: "Needs passphrase", color: .orange)
+        case .folderMissing:
+            StatusPill(text: "Folder missing", color: .red)
+        case .backingUp:
+            StatusPill(text: "Backing up…", color: .teal)
+        case .upToDate:
+            StatusPill(text: "Up to date", color: .teal)
+        case .pendingChanges:
+            StatusPill(text: "Pending changes", color: .orange)
+        case .failed:
+            StatusPill(text: "Failed", color: .red)
+        }
+    }
+
+    private func pickAutoBackupFolder(replacingExisting: Bool) {
+        do {
+            guard let chosen = try store.chooseAutoBackupFolder() else { return }
+            if replacingExisting && store.autoBackupConfig.isEnabled {
+                try store.updateAutoBackupFolder(bookmark: chosen.bookmark, displayPath: chosen.displayPath)
+            } else {
+                pendingFolderBookmark = chosen.bookmark
+                pendingFolderPath = chosen.displayPath
+                isChangingAutoBackupPassphrase = false
+                autoBackupPass1 = ""
+                autoBackupPass2 = ""
+                autoBackupSheetError = nil
+                showAutoBackupSetupSheet = true
+            }
+        } catch {
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private var autoBackupPassphraseSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(isChangingAutoBackupPassphrase ? "Backup Passphrase" : "Set Up Automatic Backup")
+                .font(.headline)
+
+            if !isChangingAutoBackupPassphrase, let path = pendingFolderPath {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder").foregroundStyle(.teal)
+                    Text(path).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                }
+            }
+
+            Text("Choose a strong passphrase (12+ characters, spaces and Unicode supported). Arah stores it in this Mac's local Keychain so scheduled backups run quietly. Save a copy in Apple Passwords or 1Password — losing it makes backups unreadable on a new Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            SecureField("Backup passphrase (min 12 characters)", text: $autoBackupPass1)
+                .textFieldStyle(.roundedBorder)
+            SecureField("Confirm backup passphrase", text: $autoBackupPass2)
+                .textFieldStyle(.roundedBorder)
+
+            if let err = autoBackupSheetError {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    showAutoBackupSetupSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(isChangingAutoBackupPassphrase ? "Save Passphrase" : "Enable Auto-Backup") {
+                    do {
+                        if isChangingAutoBackupPassphrase {
+                            try store.updateAutoBackupPassphrase(autoBackupPass1, confirm: autoBackupPass2)
+                        } else if let bm = pendingFolderBookmark, let path = pendingFolderPath {
+                            try store.configureAutoBackup(
+                                folderBookmark: bm,
+                                folderDisplayPath: path,
+                                passphrase: autoBackupPass1,
+                                confirmPassphrase: autoBackupPass2
+                            )
+                        }
+                        autoBackupPass1 = ""
+                        autoBackupPass2 = ""
+                        showAutoBackupSetupSheet = false
+                    } catch {
+                        autoBackupSheetError = error.localizedDescription
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.teal)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
     }
 
     private var backupSection: some View {

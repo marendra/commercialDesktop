@@ -8,10 +8,15 @@ final class ArahAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store else { return .terminateNow }
 
-        // Handle locked teardown still writing, locked retained drafts, or unlocked pending/failed edits.
+        // Handle locked teardown still writing, locked retained drafts, unlocked pending/failed edits,
+        // or unbacked-up changes when Automatic Backup is enabled.
+        let needsAutoBackupCheck = store.authState == .unlocked &&
+            store.autoBackupConfig.isEnabled &&
+            store.hasUnbackedUpChanges
         let needsCheck = store.isLockTeardownInProgress ||
             store.hasAnyRetainedUnsavedDrafts ||
-            (store.authState == .unlocked && store.hasPendingOrFailedDrafts)
+            (store.authState == .unlocked && store.hasPendingOrFailedDrafts) ||
+            needsAutoBackupCheck
 
         guard needsCheck else { return .terminateNow }
 
@@ -41,29 +46,67 @@ final class ArahAppDelegate: NSObject, NSApplicationDelegate {
             }
 
             let savedAll = await store.flushDraftsForTermination()
-            if savedAll {
-                sender.reply(toApplicationShouldTerminate: true)
+            if !savedAll {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Unsaved Edits Remain"
+                alert.informativeText = "Some morning, review, Journal, or Knowledge Base edits have not been saved to the encrypted vault yet. Cancel quitting to save or retry them, or quit and discard them."
+                alert.addButton(withTitle: "Cancel Quit")
+                alert.addButton(withTitle: "Retry Morning Save")
+                alert.addButton(withTitle: "Quit and Discard")
+
+                let response = alert.runModal()
+                switch response {
+                case .alertSecondButtonReturn:
+                    let retried = await store.flushDraftsForTermination()
+                    if !retried {
+                        sender.reply(toApplicationShouldTerminate: false)
+                        return
+                    }
+                case .alertThirdButtonReturn:
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                default:
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+            }
+
+            // Only prompt to sync/back up when Auto-Backup is enabled AND changes exist since last backup.
+            if store.autoBackupConfig.isEnabled && store.hasUnbackedUpChanges {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = "Back Up Before Quitting?"
+                alert.informativeText = "You have changes not yet written to your backup folder. Once saved there, iCloud Drive or OneDrive finishes uploading in the background."
+                alert.addButton(withTitle: "Back Up & Quit")
+                alert.addButton(withTitle: "Quit Without Backup")
+                alert.addButton(withTitle: "Cancel")
+
+                let response = alert.runModal()
+                switch response {
+                case .alertFirstButtonReturn:
+                    let ok = await store.performAutoBackupNow(onlyIfChanged: false)
+                    if ok {
+                        sender.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        let failAlert = NSAlert()
+                        failAlert.alertStyle = .warning
+                        failAlert.messageText = "Automatic Backup Failed"
+                        failAlert.informativeText = (store.autoBackupErrorMessage ?? "Could not write the backup file.") + " You can cancel quitting to fix it in Settings, or quit without backing up."
+                        failAlert.addButton(withTitle: "Cancel Quit")
+                        failAlert.addButton(withTitle: "Quit Without Backup")
+                        let failResp = failAlert.runModal()
+                        sender.reply(toApplicationShouldTerminate: failResp == .alertSecondButtonReturn)
+                    }
+                case .alertSecondButtonReturn:
+                    sender.reply(toApplicationShouldTerminate: true)
+                default:
+                    sender.reply(toApplicationShouldTerminate: false)
+                }
                 return
             }
 
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Unsaved Edits Remain"
-            alert.informativeText = "Some morning, review, Journal, or Knowledge Base edits have not been saved to the encrypted vault yet. Cancel quitting to save or retry them, or quit and discard them."
-            alert.addButton(withTitle: "Cancel Quit")
-            alert.addButton(withTitle: "Retry Morning Save")
-            alert.addButton(withTitle: "Quit and Discard")
-
-            let response = alert.runModal()
-            switch response {
-            case .alertSecondButtonReturn:
-                let retried = await store.flushDraftsForTermination()
-                sender.reply(toApplicationShouldTerminate: retried)
-            case .alertThirdButtonReturn:
-                sender.reply(toApplicationShouldTerminate: true)
-            default:
-                sender.reply(toApplicationShouldTerminate: false)
-            }
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }

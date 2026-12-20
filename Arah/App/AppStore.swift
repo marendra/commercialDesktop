@@ -87,6 +87,7 @@ struct LibraryEditDraft: Equatable, Sendable {
 @Observable
 final class AppStore {
     let vaultManager: VaultManager
+    let autoBackupService: AutoBackupService
     let bookmarkService = SecurityScopedBookmarkService()
     let notificationService = ReminderNotificationService()
     let lockMonitor = LockLifecycleMonitor()
@@ -105,9 +106,9 @@ final class AppStore {
     var loadingSession = false
     var weeklyRouteID = UUID()
     var pendingNotificationRoute: ReminderRoute?
-    private var database: VaultDatabase?
+    var database: VaultDatabase?
     private var sessionKey: SensitiveBytes?
-    private var sessionGeneration: Int = 0
+    var sessionGeneration: Int = 0
 
     // Navigation
     var selectedSection: NavigationSection = .dashboard
@@ -151,6 +152,14 @@ final class AppStore {
     private var isLockInProgress = false
     private var lockTeardownTask: Task<Void, Never>?
 
+    // Automatic Backup (per-Mac config; passphrase held in memory ONLY while unlocked)
+    var autoBackupConfig: AutoBackupConfig = AutoBackupConfig()
+    var autoBackupStatus: AutoBackupStatus = .disabled
+    var isAutoBackingUp: Bool = false
+    var autoBackupErrorMessage: String?
+    var autoBackupPassphrase: SensitiveBytes?
+    var autoBackupTimerTask: Task<Void, Never>?
+
     // Global feedback & sheets
     var errorMessage: String?
     var infoMessage: String?
@@ -178,6 +187,7 @@ final class AppStore {
         clock: PlanningClock = SystemClock()
     ) {
         self.vaultManager = vaultManager
+        self.autoBackupService = AutoBackupService(rootDirectory: vaultManager.rootDirectory)
         self.calendar = calendar
         self.clock = clock
         let today = calendar.localDay(from: clock.now)
@@ -277,6 +287,7 @@ final class AppStore {
         refreshTodayIfCrossedMidnight()
         lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
         await reloadAllData()
+        await loadAutoBackupOnUnlock(vaultID: pointer.activeVaultID)
 
         guard sessionGeneration == targetGeneration, authState == .unlocked else { return }
         // Only restore retained drafts that originated from THIS exact vault ID.
@@ -357,6 +368,7 @@ final class AppStore {
         dismissVoice()
         dismissVoiceCapture()
         dismissAskArah()
+        clearAutoBackupSession()
         pendingVoiceTask = nil
         pendingShortcut = nil
         loadingSession = false
@@ -523,6 +535,7 @@ final class AppStore {
             preferences = snap.preferences
             lockMonitor.updateIdleTimeout(minutes: preferences.idleLockMinutes)
             recomputeProgress()
+            updateAutoBackupStatusAfterDataLoad()
             notificationPermission = await notificationService.reconcile(preferences: preferences)
         } catch {
             guard gen == sessionGeneration else { return }

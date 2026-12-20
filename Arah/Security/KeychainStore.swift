@@ -76,38 +76,79 @@ struct KeychainVaultKeyStore: Sendable {
     }
 
     func saveKey(_ key: SensitiveBytes, account: String, label: String = "Arah Vault Key") throws {
-        var cfError: Unmanaged<CFError>?
-        guard let accessControl = SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            .userPresence,
-            &cfError
-        ) else {
-            let description = cfError?.takeRetainedValue().localizedDescription ?? "unknown"
-            throw KeychainError.accessControlCreationFailed(description)
-        }
+        try saveKey(key, account: account, label: label, requireUserPresence: true)
+    }
 
+    func saveKey(
+        _ key: SensitiveBytes,
+        account: String,
+        label: String,
+        requireUserPresence: Bool
+    ) throws {
         let secretData = key.copyData()
         defer {
             var mutable = secretData
             mutable.resetBytes(in: 0..<mutable.count)
         }
 
-        let query: [CFString: Any] = [
+        var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecUseDataProtectionKeychain: true,
             kSecAttrSynchronizable: false,
             kSecAttrService: service,
             kSecAttrAccount: account,
             kSecAttrLabel: label,
-            kSecAttrAccessControl: accessControl,
             kSecValueData: secretData
         ]
+
+        if requireUserPresence {
+            var cfError: Unmanaged<CFError>?
+            guard let accessControl = SecAccessControlCreateWithFlags(
+                kCFAllocatorDefault,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                .userPresence,
+                &cfError
+            ) else {
+                let description = cfError?.takeRetainedValue().localizedDescription ?? "unknown"
+                throw KeychainError.accessControlCreationFailed(description)
+            }
+            query[kSecAttrAccessControl] = accessControl
+        } else {
+            // Strictly for auxiliary auto-backup passphrase ONLY (never for the live vault key).
+            // Live vault unlock still requires Touch ID (.userPresence); this avoids a second prompt.
+            query[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
 
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw KeychainError.map(status, context: "saveKey")
         }
+    }
+
+    /// Reads an auxiliary passphrase item without triggering a second Touch ID prompt.
+    /// Never used for the live vault key (`readKey(account:reason:)`).
+    func readAuxiliarySecret(account: String) throws -> SensitiveBytes {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrSynchronizable: false,
+            kSecAttrService: service,
+            kSecAttrAccount: account,
+            kSecReturnData: true,
+            kSecMatchLimit: kSecMatchLimitOne
+        ]
+
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else {
+            throw KeychainError.map(status, context: "readAuxiliarySecret")
+        }
+        guard var data = result as? Data else {
+            throw KeychainError.unexpectedData
+        }
+        let sensitive = SensitiveBytes(data: data)
+        data.resetBytes(in: 0..<data.count)
+        return sensitive
     }
 
     /// Reads the secret using a fresh `LAContext` so macOS handles Touch ID or system credential
