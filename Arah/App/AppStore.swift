@@ -1,0 +1,831 @@
+import AppKit
+import Foundation
+import Observation
+
+enum NavigationSection: String, CaseIterable, Identifiable, Sendable {
+    case dashboard = "Dashboard"
+    case today = "Today"
+    case week = "Week"
+    case goals = "Goals"
+    case library = "Library"
+    case journal = "Journal"
+    case review = "Review"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .today: return "sun.horizon"
+        case .week: return "calendar.day.timeline.left"
+        case .goals: return "target"
+        case .library: return "books.vertical"
+        case .journal: return "book.pages"
+        case .review: return "checkmark.rectangle.stack"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+enum AuthState: Equatable, Sendable {
+    case firstLaunch
+    case locked
+    case unlocking
+    case unlocked
+    case missingEntitlement(String)
+    case missingKey(String)
+    case corruptVault(String)
+    case missingVaultFile(String)
+}
+
+enum SaveStatus: Equatable, Sendable {
+    case saved
+    case saving
+    case failed(String)
+
+    var label: String {
+        switch self {
+        case .saved: return "Saved"
+        case .saving: return "Saving…"
+        case .failed: return "Save failed"
+        }
+    }
+}
+
+struct DraftKey: Hashable, Sendable {
+    let day: LocalDay
+    let type: EntryType
+}
+
+struct EntryDraft: Equatable, Sendable {
+    var body: String
+    var goalIDs: [UUID]
+    var revision: Int
+}
+
+@MainActor
+@Observable
+final class AppStore {
+    let vaultManager: VaultManager
+    let bookmarkService = SecurityScopedBookmarkService()
+    let notificationService = ReminderNotificationService()
+    let lockMonitor = LockLifecycleMonitor()
+    let calendar: PlanningCalendar
+    let clock: PlanningClock
+
+    // Auth & Session
+    var authState: AuthState = .locked
+    var activePointer: ActiveVaultPointer?
+    var lockMessage: String?
+    var pendingNotificationRoute: ReminderRoute?
+    private var database: VaultDatabase?
+    private var sessionKey: SensitiveBytes?
+    private var sessionGeneration: Int = 0
+
+    // Navigation
+    var selectedSection: NavigationSection = .dashboard
+    var selectedDay: LocalDay
+    var todayDay: LocalDay
+    var selectedWeekStart: LocalDay
+    var selectedGoalID: UUID?
+    var selectedLibraryNoteID: UUID?
+    var selectedJournalEntryID: UUID?
+    var showInspector = true
+
+    // Vault Data (cleared immediately on lock!)
+    var metadata: VaultMetadata?
+    var goals: [Goal] = []
+    var tasks: [TaskItem] = []
+    var series: [TaskSeries] = []
+    var entries: [Entry] = []
+    var libraryNotes: [LibraryNote] = []
+    var linkedFiles: [LinkedFile] = []
+    var events: [EventRecord] = []
+    var preferences = AppPreferences()
+    var notificationPermission: NotificationPermissionState = .notDetermined
+
+    // Computed snapshots cached per load
+    var progressSnapshots: [UUID: GoalProgressSnapshot] = [:]
+
+    // Draft management (in-memory ONLY; failed drafts survive lock privately until re-auth & retry)
+    var drafts: [DraftKey: EntryDraft] = [:]
+    var saveStatus: SaveStatus = .saved
+    private var debounceTasks: [DraftKey: Task<Void, Never>] = [:]
+    private var failedDraftsRetainedAcrossLock: [DraftKey: EntryDraft] = [:]
+    private var nextRevision: Int = 1
+
+    // Global feedback & sheets
+    var errorMessage: String?
+    var infoMessage: String?
+    var showQuickFind = false
+    var showNewTaskSheet = false
+    var showNewNoteSheet = false
+    var showExportBackupSheet = false
+    var showRestoreBackupSheet = false
+    var preselectedTaskDate: LocalDay?
+    var preselectedTaskStartMinutes: Int?
+    var preselectedTaskTitle: String?
+    var preselectedTaskGoalID: UUID?
+    var preselectedNoteGoalID: UUID?
+    var preselectedLibraryGoalID: UUID?
+    var showNewLibraryNoteSheet = false
+    var editingTask: TaskItem?
+    var editingGoal: Goal?
+    var newGoalParentID: UUID?
+    var newGoalLevel: GoalLevel?
+    var showNewGoalSheet = false
+
+    init(
+        vaultManager: VaultManager = VaultManager(),
+        calendar: PlanningCalendar = .shared,
+        clock: PlanningClock = SystemClock()
+    ) {
+        self.vaultManager = vaultManager
+        self.calendar = calendar
+        self.clock = clock
+        let today = calendar.localDay(from: clock.now)
+        self.todayDay = today
+        self.selectedDay = today
+        self.selectedWeekStart = calendar.weekRange(containing: today).start
+
+        notificationService.installDelegate()
+        notificationService.onSelectRoute = { [weak self] route in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.authState == .unlocked {
+                    self.applyNotificationRoute(route)
+                } else {
+                    self.pendingNotificationRoute = route
+                }
+            }
+        }
+
+        lockMonitor.onShouldLock = { [weak self] in
+            Task { @MainActor [weak self] in
+                if self?.authState == .unlocked {
+                    await self?.lock()
+                }
+            }
+        }
+        lockMonitor.onShouldRefreshToday = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshTodayIfCrossedMidnight()
+            }
+        }
+
+        evaluateLaunchState()
+    }
+
+    // MARK: - Launch & Authentication
+
+    func evaluateLaunchState() {
+        switch vaultManager.detectState() {
+        case .firstLaunch:
+            authState = .firstLaunch
+            activePointer = nil
+        case .locked(let pointer):
+            authState = .locked
+            activePointer = pointer
+        case .corruptPointer(let detail):
+            authState = .corruptVault(detail)
+        case .missingVaultFile(let pointer):
+            activePointer = pointer
+            authState = .missingVaultFile("Vault database file is missing at \(vaultManager.vaultFileURL(for: pointer.activeVaultID).path).")
+        }
+    }
+
+    func createVault() {
+        guard authState == .firstLaunch else { return }
+        authState = .unlocking
+        lockMessage = nil
+        Task {
+            do {
+                let result = try await Task.detached { [vaultManager] in
+                    try vaultManager.createNewVault()
+                }.value
+                sessionGeneration += 1
+                activePointer = result.pointer
+                database = result.database
+                sessionKey = result.rawKey
+                authState = .unlocked
+                lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
+                await reloadAllData()
+                selectedSection = .dashboard
+            } catch let error as KeychainError {
+                handleAuthError(error, isFirstLaunch: true)
+            } catch {
+                lockMessage = error.localizedDescription
+                authState = .firstLaunch
+            }
+        }
+    }
+
+    func unlockVault() {
+        guard authState != .unlocking, authState != .unlocked else { return }
+        let priorState = authState
+        authState = .unlocking
+        lockMessage = nil
+        let targetGeneration = sessionGeneration + 1
+        Task {
+            do {
+                let result = try await Task.detached { [vaultManager] in
+                    try vaultManager.unlockExistingVault(reason: "Unlock your private Arah vault.")
+                }.value
+                sessionGeneration = targetGeneration
+                activePointer = result.pointer
+                database = result.database
+                sessionKey = result.rawKey
+                authState = .unlocked
+                lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
+                await reloadAllData()
+
+                // Merge any failed drafts kept privately in process memory across lock
+                if !failedDraftsRetainedAcrossLock.isEmpty {
+                    for (k, d) in failedDraftsRetainedAcrossLock {
+                        drafts[k] = d
+                    }
+                    failedDraftsRetainedAcrossLock.removeAll()
+                    saveStatus = .failed("Unsaved edits restored in memory. Click Retry Save.")
+                }
+
+                if let route = pendingNotificationRoute {
+                    pendingNotificationRoute = nil
+                    applyNotificationRoute(route)
+                } else {
+                    selectedSection = .dashboard
+                }
+            } catch let error as KeychainError {
+                handleAuthError(error, isFirstLaunch: priorState == .firstLaunch)
+            } catch {
+                lockMessage = error.localizedDescription
+                authState = .corruptVault(error.localizedDescription)
+            }
+        }
+    }
+
+    private func handleAuthError(_ error: KeychainError, isFirstLaunch: Bool) {
+        lockMessage = error.localizedDescription
+        switch error {
+        case .missingEntitlement:
+            authState = .missingEntitlement(error.localizedDescription)
+        case .itemNotFound:
+            authState = .missingKey(error.localizedDescription)
+        case .userCanceled:
+            authState = isFirstLaunch ? .firstLaunch : .locked
+        default:
+            authState = isFirstLaunch ? .firstLaunch : .locked
+        }
+    }
+
+    /// Immediately obscures UI, flushes pending drafts safely, retains only failed drafts in memory,
+    /// cancels async timers, closes SQLCipher connection, and zeroes key material.
+    func lock(message: String? = nil) async {
+        guard authState == .unlocked else { return }
+        sessionGeneration += 1
+
+        // Cancel debounced tasks & try flushing edits before closing DB.
+        for (_, task) in debounceTasks { task.cancel() }
+        debounceTasks.removeAll()
+        await flushAllDrafts()
+
+        // Preserve any failed drafts strictly in private process memory until re-auth.
+        if case .failed = saveStatus {
+            failedDraftsRetainedAcrossLock = drafts
+        }
+
+        // Obscure UI and clear all sensitive in-memory state immediately.
+        authState = .locked
+        lockMessage = message
+        lockMonitor.stop()
+
+        let dbToClose = database
+        database = nil
+        await dbToClose?.close()
+
+        sessionKey?.clear()
+        sessionKey = nil
+
+        goals = []
+        tasks = []
+        series = []
+        entries = []
+        libraryNotes = []
+        linkedFiles = []
+        events = []
+        metadata = nil
+        progressSnapshots = [:]
+        drafts = [:]
+        selectedGoalID = nil
+        selectedLibraryNoteID = nil
+        selectedJournalEntryID = nil
+        showQuickFind = false
+        showNewTaskSheet = false
+        showNewNoteSheet = false
+        showNewLibraryNoteSheet = false
+        editingTask = nil
+        editingGoal = nil
+    }
+
+    // MARK: - Reload & Calendar Refresh
+
+    private func horizonEnd() -> LocalDay {
+        let weekEnd = calendar.addingDays(6, to: selectedWeekStart)
+        let base = max(weekEnd, todayDay)
+        return calendar.addingDays(30, to: base)
+    }
+
+    func reloadAllData() async {
+        guard let db = database else { return }
+        let gen = sessionGeneration
+        let horizon = horizonEnd()
+        do {
+            let snap = try await db.loadSnapshot(generatingRecurrencesThrough: horizon)
+            guard gen == sessionGeneration, authState == .unlocked else { return }
+            metadata = snap.metadata
+            goals = snap.goals
+            tasks = snap.tasks
+            series = snap.series
+            entries = snap.entries
+            libraryNotes = snap.libraryNotes
+            linkedFiles = snap.linkedFiles
+            events = snap.events
+            preferences = snap.preferences
+            lockMonitor.updateIdleTimeout(minutes: preferences.idleLockMinutes)
+            recomputeProgress()
+            notificationPermission = await notificationService.reconcile(preferences: preferences)
+        } catch {
+            guard gen == sessionGeneration else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func recomputeProgress() {
+        progressSnapshots = ProgressCalculator.computeSnapshots(
+            goals: goals,
+            tasks: tasks,
+            entries: entries,
+            events: events,
+            today: todayDay,
+            calendar: calendar
+        )
+    }
+
+    func refreshTodayIfCrossedMidnight() {
+        let current = calendar.localDay(from: clock.now)
+        if current != todayDay {
+            let wasViewingToday = (selectedDay == todayDay)
+            todayDay = current
+            // Only advance selectedDay if the user was already on today (never redirect historical editing).
+            if wasViewingToday {
+                selectedDay = current
+            }
+            recomputeProgress()
+        }
+    }
+
+    private func applyNotificationRoute(_ route: ReminderRoute) {
+        switch route {
+        case .today:
+            selectedDay = todayDay
+            selectedSection = .today
+        case .weeklyReview:
+            selectedWeekStart = calendar.weekRange(containing: todayDay).start
+            selectedSection = .review
+        }
+    }
+
+    // MARK: - Debounced Draft Persistence (400 ms)
+
+    func draft(for day: LocalDay, type: EntryType) -> EntryDraft {
+        let key = DraftKey(day: day, type: type)
+        if let existing = drafts[key] { return existing }
+        if let entry = entries.first(where: { $0.localDay == day && $0.type == type }) {
+            return EntryDraft(body: entry.body, goalIDs: entry.goalIDs, revision: 0)
+        }
+        return EntryDraft(body: "", goalIDs: [], revision: 0)
+    }
+
+    func updateDraft(day: LocalDay, type: EntryType, body: String, goalIDs: [UUID]) {
+        let key = DraftKey(day: day, type: type)
+        let rev = nextRevision
+        nextRevision += 1
+        drafts[key] = EntryDraft(body: body, goalIDs: goalIDs, revision: rev)
+        saveStatus = .saving
+
+        debounceTasks[key]?.cancel()
+        debounceTasks[key] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.persistDraft(key: key)
+        }
+    }
+
+    func persistDraft(key: DraftKey) async {
+        guard let db = database, let current = drafts[key] else { return }
+        let gen = sessionGeneration
+        let targetRev = current.revision
+        do {
+            let saved = try await db.upsertUniqueEntry(
+                localDay: key.day,
+                type: key.type,
+                body: current.body,
+                goalIDs: current.goalIDs
+            )
+            guard gen == sessionGeneration else { return }
+            // Never overwrite newer edits if user kept typing during the async write.
+            if let latest = drafts[key], latest.revision == targetRev {
+                drafts.removeValue(forKey: key)
+                if let saved {
+                    mergeEntry(saved)
+                }
+                if drafts.isEmpty {
+                    saveStatus = .saved
+                }
+            }
+        } catch {
+            guard gen == sessionGeneration else { return }
+            saveStatus = .failed(error.localizedDescription)
+        }
+    }
+
+    func flushAllDrafts() async {
+        for (_, task) in debounceTasks { task.cancel() }
+        debounceTasks.removeAll()
+        let keys = Array(drafts.keys)
+        for key in keys {
+            await persistDraft(key: key)
+        }
+    }
+
+    var hasUnsavedFailedDraft: Bool {
+        if case .failed = saveStatus { return true }
+        return false
+    }
+
+    private func mergeEntry(_ entry: Entry) {
+        if let idx = entries.firstIndex(where: { $0.id == entry.id }) {
+            entries[idx] = entry
+        } else {
+            entries.insert(entry, at: 0)
+        }
+        recomputeProgress()
+    }
+
+    // MARK: - CRUD Actions
+
+    func saveGoal(_ goal: Goal) async throws {
+        guard let db = database else { return }
+        _ = try await db.saveGoal(goal)
+        await reloadAllData()
+    }
+
+    func saveTask(_ task: TaskItem, actionOverride: String? = nil) async throws {
+        guard let db = database else { return }
+        _ = try await db.saveTask(task, actionOverride: actionOverride)
+        await reloadAllData()
+    }
+
+    func toggleTaskCompletion(_ task: TaskItem) async {
+        var updated = task
+        updated.state = (task.state == .done) ? .open : .done
+        do {
+            try await saveTask(updated)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveSeries(_ s: TaskSeries) async throws {
+        guard let db = database else { return }
+        _ = try await db.saveSeries(s, generatingThrough: horizonEnd())
+        await reloadAllData()
+    }
+
+    func skipOccurrence(_ task: TaskItem, scope: RecurrenceEditScope) async {
+        guard let db = database else { return }
+        do {
+            try await db.skipOccurrence(task: task, scope: scope)
+            await reloadAllData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateFutureOccurrences(fromTask task: TaskItem, newTitle: String, newStartMinutes: Int?, newEndMinutes: Int?, newGoalID: UUID?) async {
+        guard let db = database else { return }
+        do {
+            try await db.updateFutureOccurrences(
+                fromTask: task,
+                newTitle: newTitle,
+                newStartMinutes: newStartMinutes,
+                newEndMinutes: newEndMinutes,
+                newGoalID: newGoalID,
+                horizonEnd: horizonEnd()
+            )
+            await reloadAllData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveFreeformEntry(_ entry: Entry) async throws {
+        guard let db = database else { return }
+        let saved = try await db.saveFreeformEntry(entry)
+        mergeEntry(saved)
+        await reloadAllData()
+    }
+
+    func saveLibraryNote(_ note: LibraryNote) async throws {
+        guard let db = database else { return }
+        let saved = try await db.saveLibraryNote(note)
+        selectedLibraryNoteID = saved.id
+        await reloadAllData()
+    }
+
+    func deleteLibraryNote(id: UUID) async {
+        guard let db = database else { return }
+        do {
+            try await db.deleteLibraryNote(id: id)
+            if selectedLibraryNoteID == id { selectedLibraryNoteID = nil }
+            await reloadAllData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    var urgentTasks: [TaskItem] {
+        SchedulingLogic.urgentTasks(today: todayDay, tasks: tasks, limit: 5, calendar: calendar)
+    }
+
+    func savePreferences(_ newPrefs: AppPreferences) async {
+        guard let db = database else { return }
+        do {
+            try await db.savePreferences(newPrefs)
+            preferences = newPrefs
+            lockMonitor.updateIdleTimeout(minutes: newPrefs.idleLockMinutes)
+            notificationPermission = await notificationService.reconcile(preferences: newPrefs)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func search(query: String) async -> [QuickFindResult] {
+        guard let db = database else { return [] }
+        return (try? await db.search(query: query)) ?? []
+    }
+
+    // MARK: - Linked Files (Local & OneDrive Security-Scoped Bookmarks)
+
+    func attachFile(url: URL, to targetType: LinkedFileTargetType, targetID: UUID, note: String = "") async {
+        guard let db = database else { return }
+        do {
+            let created = try bookmarkService.createBookmark(for: url)
+            let now = clock.now
+            let file = LinkedFile(
+                id: UUID(),
+                targetType: targetType,
+                targetID: targetID,
+                displayName: created.displayName,
+                lastKnownPath: created.lastKnownPath,
+                bookmarkData: created.bookmarkData,
+                note: note,
+                createdAt: now,
+                updatedAt: now
+            )
+            _ = try await db.saveLinkedFile(file)
+            await reloadAllData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func pickAndAttachFile(to targetType: LinkedFileTargetType, targetID: UUID) {
+        let panel = NSOpenPanel()
+        panel.title = "Link Local or OneDrive File"
+        panel.message = "Arah links files in place and never copies or deletes them."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Link"
+        guard panel.runModal() == .OK else { return }
+        Task {
+            for url in panel.urls {
+                await attachFile(url: url, to: targetType, targetID: targetID)
+            }
+        }
+    }
+
+    func relinkFile(_ file: LinkedFile) {
+        let panel = NSOpenPanel()
+        panel.title = "Relink '\(file.displayName)'"
+        panel.message = "Previous path: \(file.lastKnownPath)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Relink"
+        guard panel.runModal() == .OK, let url = panel.url, let db = database else { return }
+        Task {
+            do {
+                let created = try bookmarkService.createBookmark(for: url)
+                var updated = file
+                updated.displayName = created.displayName
+                updated.lastKnownPath = created.lastKnownPath
+                updated.bookmarkData = created.bookmarkData
+                _ = try await db.saveLinkedFile(updated)
+                await reloadAllData()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func openLinkedFile(_ file: LinkedFile) {
+        do {
+            let refreshed = try bookmarkService.withResolvedURL(bookmarkData: file.bookmarkData) { url, staleRefresh in
+                NSWorkspace.shared.open(url)
+                return staleRefresh
+            }
+            if let refreshed, let db = database {
+                var updated = file
+                updated.bookmarkData = refreshed
+                Task {
+                    _ = try? await db.saveLinkedFile(updated)
+                    await reloadAllData()
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func revealLinkedFile(_ file: LinkedFile) {
+        do {
+            let refreshed = try bookmarkService.withResolvedURL(bookmarkData: file.bookmarkData) { url, staleRefresh in
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return staleRefresh
+            }
+            if let refreshed, let db = database {
+                var updated = file
+                updated.bookmarkData = refreshed
+                Task {
+                    _ = try? await db.saveLinkedFile(updated)
+                    await reloadAllData()
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func unlinkFile(_ file: LinkedFile) async {
+        guard let db = database else { return }
+        do {
+            try await db.unlinkFile(id: file.id)
+            await reloadAllData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func linkedFileStatus(_ file: LinkedFile) -> LinkedFileStatus {
+        do {
+            let result = try bookmarkService.resolveAndInspect(bookmarkData: file.bookmarkData)
+            return .available(url: result.url, isDirectory: result.isDirectory)
+        } catch {
+            return .missing(reason: error.localizedDescription)
+        }
+    }
+
+    func files(for targetType: LinkedFileTargetType, targetID: UUID) -> [LinkedFile] {
+        linkedFiles.filter { $0.targetType == targetType && $0.targetID == targetID }
+    }
+
+    // MARK: - Backup & Restore
+
+    func exportBackup(to destinationURL: URL, passphrase: SensitiveBytes) async throws {
+        guard let db = database else { throw SQLCipherError.databaseClosed }
+        await flushAllDrafts()
+        try await BackupService.exportBackup(from: db, to: destinationURL, passphrase: passphrase)
+        var updatedPrefs = preferences
+        updatedPrefs.lastSuccessfulExportAt = clock.now
+        await savePreferences(updatedPrefs)
+        infoMessage = "Encrypted backup saved to \(destinationURL.lastPathComponent)."
+    }
+
+    func performRestore(from backupURL: URL, passphrase: SensitiveBytes) async throws {
+        let existing = activePointer
+        // Require flushing current vault before switching
+        if authState == .unlocked {
+            await flushAllDrafts()
+        }
+        let newPointer = try await Task.detached { [vaultManager] in
+            try vaultManager.restoreIntoNewVault(
+                backupURL: backupURL,
+                passphrase: passphrase,
+                existingPointer: existing
+            )
+        }.value
+
+        notificationService.removeAllPending()
+        if authState == .unlocked {
+            await lock(message: "Backup restored. Unlock your restored vault to continue.")
+        } else {
+            activePointer = newPointer
+            authState = .locked
+            lockMessage = "Backup restored. Unlock your restored vault to continue."
+        }
+        activePointer = newPointer
+        infoMessage = "Backup restored into a new encrypted vault. Your previous vault is kept for rollback until you remove it in Settings."
+    }
+
+    func rollbackToPreviousVault() async {
+        do {
+            if authState == .unlocked {
+                await lock()
+            }
+            let rolled = try vaultManager.rollbackToPreviousVault()
+            activePointer = rolled
+            authState = .locked
+            lockMessage = "Rolled back to the previous vault. Unlock to open it."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func discardRollbackVault() async {
+        do {
+            let cleaned = try vaultManager.discardRollbackVault()
+            activePointer = cleaned
+            infoMessage = "Previous rollback vault removed."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Navigation Helpers
+
+    func openQuickFindResult(_ result: QuickFindResult) {
+        showQuickFind = false
+        switch result.kind {
+        case .goal:
+            selectedGoalID = result.entityID
+            selectedSection = .goals
+        case .task:
+            if let task = tasks.first(where: { $0.id == result.entityID }) {
+                editingTask = task
+            }
+        case .entry:
+            selectedJournalEntryID = result.entityID
+            selectedSection = .journal
+        case .libraryNote:
+            selectedLibraryNoteID = result.entityID
+            selectedSection = .library
+        case .linkedFile:
+            if let file = linkedFiles.first(where: { $0.id == result.entityID }) {
+                openLinkedFile(file)
+            }
+        }
+    }
+
+    func openLibraryNote(_ id: UUID) {
+        selectedLibraryNoteID = id
+        selectedSection = .library
+    }
+
+    func requestNewLibraryNote(goalID: UUID? = nil) {
+        preselectedLibraryGoalID = goalID
+        showNewLibraryNoteSheet = true
+    }
+
+    func openGoal(_ goalID: UUID) {
+        selectedGoalID = goalID
+        selectedSection = .goals
+    }
+
+    func openJournalEntry(_ entryID: UUID) {
+        selectedJournalEntryID = entryID
+        selectedSection = .journal
+    }
+
+    func requestNewTask(title: String? = nil, goalID: UUID? = nil, plannedDay: LocalDay? = nil, startMinutes: Int? = nil) {
+        preselectedTaskTitle = title
+        preselectedTaskGoalID = goalID
+        preselectedTaskDate = plannedDay ?? selectedDay
+        preselectedTaskStartMinutes = startMinutes
+        showNewTaskSheet = true
+    }
+
+    func requestNewNote(goalID: UUID? = nil) {
+        preselectedNoteGoalID = goalID
+        showNewNoteSheet = true
+    }
+
+    var activeBackupReminderNeeded: Bool {
+        guard preferences.showBackupReminderBanner else { return false }
+        guard let last = preferences.lastSuccessfulExportAt else {
+            return !goals.isEmpty || !entries.isEmpty || !tasks.isEmpty
+        }
+        return calendar.daysBetween(calendar.localDay(from: last), and: todayDay) >= 7
+    }
+}

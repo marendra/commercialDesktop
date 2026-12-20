@@ -1,0 +1,101 @@
+name: Arah
+options:
+  bundleIdPrefix: com.marendra
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+    COMBINE_HIDPI_IMAGES: YES
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.0"
+    CODE_SIGN_STYLE: Automatic
+    # Do NOT hardcode DEVELOPMENT_TEAM. Select your team in Xcode > Signing & Capabilities
+    # or pass DEVELOPMENT_TEAM=<TEAM_ID> to xcodebuild.
+    GCC_PREPROCESSOR_DEFINITIONS:
+      - "$(inherited)"
+      - "SQLITE_HAS_CODEC=1"
+    OTHER_SWIFT_FLAGS:
+      - "$(inherited)"
+      - "-DSQLITE_HAS_CODEC"
+
+packages:
+  SQLCipher:
+    url: https://github.com/sqlcipher/SQLCipher.swift.git
+    exactVersion: 4.22.0
+
+targets:
+  Arah:
+    type: application
+    platform: macOS
+    sources:
+      - path: Arah
+        excludes:
+          - "**/*.entitlements"
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.marendra.arah
+        PRODUCT_NAME: Arah
+        INFOPLIST_FILE: Arah/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Arah/Arah.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    dependencies:
+      - package: SQLCipher
+        product: SQLCipher
+    entitlements:
+      path: Arah/Arah.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)com.marendra.arah"
+
+  ArahTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: ArahTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.marendra.arah.tests
+        PRODUCT_NAME: ArahTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Arah.app/Contents/MacOS/Arah"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: Arah
+
+schemes:
+  Arah:
+    build:
+      targets:
+        Arah: all
+        ArahTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - name: ArahTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
