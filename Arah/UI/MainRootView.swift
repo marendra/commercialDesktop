@@ -11,40 +11,9 @@ struct MainRootView: View {
                 LockAndWelcomeView()
             }
         }
+        // Restore stays reachable from both the locked welcome screen and unlocked Settings.
         .sheet(isPresented: Bindable(store).showRestoreBackupSheet) {
             RestoreBackupSheet()
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showExportBackupSheet) {
-            ExportBackupSheet()
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showQuickFind) {
-            QuickFindSheet()
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showNewTaskSheet) {
-            TaskEditorSheet(existingTask: nil)
-                .environment(store)
-        }
-        .sheet(item: Bindable(store).editingTask) { task in
-            TaskEditorSheet(existingTask: task)
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showNewGoalSheet) {
-            GoalEditorSheet(existingGoal: nil)
-                .environment(store)
-        }
-        .sheet(item: Bindable(store).editingGoal) { goal in
-            GoalEditorSheet(existingGoal: goal)
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showNewNoteSheet) {
-            NewNoteSheet()
-                .environment(store)
-        }
-        .sheet(isPresented: Bindable(store).showNewLibraryNoteSheet) {
-            NewLibraryNoteSheet()
                 .environment(store)
         }
         .alert("Notice", isPresented: Binding(
@@ -127,6 +96,39 @@ struct MainRootView: View {
                     .help("New Task (⌘N)")
                 }
             }
+        }
+        // Sensitive sheets are attached strictly inside the unlocked workspace so they disappear immediately on lock.
+        .sheet(isPresented: Bindable(store).showExportBackupSheet) {
+            ExportBackupSheet()
+                .environment(store)
+        }
+        .sheet(isPresented: Bindable(store).showQuickFind) {
+            QuickFindSheet()
+                .environment(store)
+        }
+        .sheet(isPresented: Bindable(store).showNewTaskSheet) {
+            TaskEditorSheet(existingTask: nil)
+                .environment(store)
+        }
+        .sheet(item: Bindable(store).editingTask) { task in
+            TaskEditorSheet(existingTask: task)
+                .environment(store)
+        }
+        .sheet(isPresented: Bindable(store).showNewGoalSheet) {
+            GoalEditorSheet(existingGoal: nil)
+                .environment(store)
+        }
+        .sheet(item: Bindable(store).editingGoal) { goal in
+            GoalEditorSheet(existingGoal: goal)
+                .environment(store)
+        }
+        .sheet(isPresented: Bindable(store).showNewNoteSheet) {
+            NewNoteSheet()
+                .environment(store)
+        }
+        .sheet(isPresented: Bindable(store).showNewLibraryNoteSheet) {
+            NewLibraryNoteSheet()
+                .environment(store)
         }
     }
 }

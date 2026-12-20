@@ -16,6 +16,7 @@
 		16949F924B63FCA5AB104A2F /* SQLCipher in Frameworks */ = {isa = PBXBuildFile; productRef = C317EF26D76FF9EB63A4D7B9 /* SQLCipher */; };
 		26E905A8AE30B8E3437247F6 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251569A7E89BAD4F165017AA /* DashboardView.swift */; };
 		3B0C26D22C829269D9DFC42B /* LockLifecycleMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A02BB4EDD893479574B59C /* LockLifecycleMonitor.swift */; };
+		3B1B0919587975D7EC2A50C9 /* ReviewRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */; };
 		3B3791D58D1425A43DE59180 /* SharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37AC1CC1BDB1651AC740A3D6 /* SharedComponents.swift */; };
 		42D9048B5339847E18636C61 /* ArahApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 378E7818041A71BAF0E2BE57 /* ArahApp.swift */; };
 		442C1485D8350D39A39737A4 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 384D428E3B1503F2FE5FE0C3 /* BackupService.swift */; };
@@ -66,6 +67,7 @@
 		4C4DF45B34881F15D3098ADD /* WeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekView.swift; sourceTree = "<group>"; };
 		55F311C491042F1A57513568 /* VaultSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSchema.swift; sourceTree = "<group>"; };
 		5D2D5B873851FCC8420E703B /* VaultDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultDatabase.swift; sourceTree = "<group>"; };
+		6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewRegressionTests.swift; sourceTree = "<group>"; };
 		62BEDD18894F80B0E3BFBD12 /* MainRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainRootView.swift; sourceTree = "<group>"; };
 		68E5E1F8D0F878091BE6C120 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		723006FEEAC8D949C0A1F26E /* JournalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalView.swift; sourceTree = "<group>"; };
@@ -167,6 +169,7 @@
 				B605912B5C50A40019F3A38D /* AcceptanceTests.swift */,
 				9B43BDA18A41D86468D696CC /* DomainAndPersistenceTests.swift */,
 				807C1985195E9527F21E0D53 /* Phase1VerificationTests.swift */,
+				6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */,
 			);
 			path = ArahTests;
 			sourceTree = "<group>";
@@ -348,6 +351,7 @@
 				4EE9548A526291D539043E4C /* AcceptanceTests.swift in Sources */,
 				76516FFE82E829F459BD9662 /* DomainAndPersistenceTests.swift in Sources */,
 				05B453E194F7886F2146D75E /* Phase1VerificationTests.swift in Sources */,
+				3B1B0919587975D7EC2A50C9 /* ReviewRegressionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -423,7 +427,10 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -DSQLITE_HAS_CODEC";
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-DSQLITE_HAS_CODEC",
+				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -528,7 +535,10 @@
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -DSQLITE_HAS_CODEC";
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-DSQLITE_HAS_CODEC",
+				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;

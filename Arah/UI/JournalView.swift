@@ -10,6 +10,10 @@ struct JournalView: View {
     @State private var editingBody = ""
     @State private var editingGoalIDs: [UUID] = []
     @State private var loadedEntryID: UUID?
+    @State private var localSaveStatus: SaveStatus = .saved
+    @State private var isDirty = false
+    @State private var pendingSelectionID: UUID?
+    @State private var showDiscardAlert = false
 
     private var filteredEntries: [Entry] {
         let targetDay = store.calendar.localDay(from: pickedDate)
@@ -141,6 +145,11 @@ struct JournalView: View {
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
+                        .onChange(of: editingBody) { _, _ in
+                            if loadedEntryID == entry.id && editingBody != entry.body {
+                                isDirty = true
+                            }
+                        }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Linked Goals").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -150,6 +159,7 @@ struct JournalView: View {
                             } else {
                                 editingGoalIDs.append(toggled)
                             }
+                            isDirty = true
                         }
                         if !entry.goalIDs.isEmpty {
                             HStack(spacing: 6) {
@@ -166,13 +176,28 @@ struct JournalView: View {
                         }
                     }
 
+                    if case .failed(let message) = localSaveStatus {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text("Save failed: \(message). Your text and linked goals are still intact.")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                            Spacer()
+                            Button("Retry") { saveCurrent(entry) }
+                                .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
                     HStack {
+                        SaveStatusBadge(status: localSaveStatus) {
+                            saveCurrent(entry)
+                        }
                         Spacer()
                         Button("Save Changes") {
-                            var updated = entry
-                            updated.body = editingBody
-                            updated.goalIDs = editingGoalIDs
-                            Task { try? await store.saveFreeformEntry(updated) }
+                            saveCurrent(entry)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -183,7 +208,32 @@ struct JournalView: View {
                 .padding(24)
             }
             .onAppear { syncEditor(entry) }
-            .onChange(of: entry.id) { _, _ in syncEditor(entry) }
+            .onChange(of: entry.id) { oldID, newID in
+                guard oldID != newID else { return }
+                if isDirty && loadedEntryID == oldID {
+                    pendingSelectionID = newID
+                    store.selectedJournalEntryID = oldID
+                    showDiscardAlert = true
+                } else {
+                    syncEditor(entry)
+                }
+            }
+            .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
+                Button("Keep Editing", role: .cancel) {
+                    pendingSelectionID = nil
+                }
+                Button("Discard Changes", role: .destructive) {
+                    if let target = pendingSelectionID,
+                       let next = store.entries.first(where: { $0.id == target }) {
+                        pendingSelectionID = nil
+                        isDirty = false
+                        store.selectedJournalEntryID = target
+                        syncEditor(next)
+                    }
+                }
+            } message: {
+                Text("You have unsaved edits in this journal entry. Discard them to switch entries?")
+            }
         } else {
             ContentUnavailableView(
                 "Select an Entry",
@@ -193,9 +243,27 @@ struct JournalView: View {
         }
     }
 
+    private func saveCurrent(_ entry: Entry) {
+        var updated = entry
+        updated.body = editingBody
+        updated.goalIDs = editingGoalIDs
+        localSaveStatus = .saving
+        Task {
+            do {
+                try await store.saveFreeformEntry(updated)
+                isDirty = false
+                localSaveStatus = .saved
+            } catch {
+                localSaveStatus = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     private func syncEditor(_ entry: Entry) {
         loadedEntryID = entry.id
         editingBody = entry.body
         editingGoalIDs = entry.goalIDs
+        isDirty = false
+        localSaveStatus = .saved
     }
 }

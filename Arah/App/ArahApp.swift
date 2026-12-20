@@ -1,7 +1,48 @@
+import AppKit
 import SwiftUI
+
+@MainActor
+final class ArahAppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: AppStore?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store, store.authState == .unlocked, store.hasPendingOrFailedDrafts else {
+            return .terminateNow
+        }
+
+        Task { @MainActor in
+            let savedAll = await store.flushDraftsForTermination()
+            if savedAll {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Could Not Save Your Latest Edits"
+            alert.informativeText = "Some pending morning or review edits failed to write to the encrypted vault. Cancel quitting to keep editing, retry saving, or quit and discard those unsaved edits."
+            alert.addButton(withTitle: "Retry Save")
+            alert.addButton(withTitle: "Cancel Quit")
+            alert.addButton(withTitle: "Quit Anyway")
+
+            let response = alert.runModal()
+            switch response {
+            case .alertFirstButtonReturn:
+                let retried = await store.flushDraftsForTermination()
+                sender.reply(toApplicationShouldTerminate: retried)
+            case .alertThirdButtonReturn:
+                sender.reply(toApplicationShouldTerminate: true)
+            default:
+                sender.reply(toApplicationShouldTerminate: false)
+            }
+        }
+        return .terminateLater
+    }
+}
 
 @main
 struct ArahApp: App {
+    @NSApplicationDelegateAdaptor(ArahAppDelegate.self) private var appDelegate
     @State private var store = AppStore()
 
     var body: some Scene {
@@ -9,6 +50,9 @@ struct ArahApp: App {
             MainRootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 600)
+                .onAppear {
+                    appDelegate.store = store
+                }
         }
         .defaultSize(width: 1150, height: 760)
         .commands {

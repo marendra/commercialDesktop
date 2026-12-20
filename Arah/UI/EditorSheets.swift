@@ -509,10 +509,14 @@ struct NewNoteSheet: View {
     @State private var bodyText = ""
     @State private var goalIDs: [UUID] = []
     @State private var dayDate = Date()
+    @State private var errorText: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Note").font(.title3.weight(.semibold))
+            if let errorText {
+                Text(errorText).font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Picker("Type", selection: $type) {
                     ForEach(EntryType.freeformTypes, id: \.self) { t in
@@ -550,9 +554,13 @@ struct NewNoteSheet: View {
                         createdAt: now, updatedAt: now
                     )
                     Task {
-                        try? await store.saveFreeformEntry(entry)
-                        store.preselectedNoteGoalID = nil
-                        dismiss()
+                        do {
+                            try await store.saveFreeformEntry(entry)
+                            store.preselectedNoteGoalID = nil
+                            dismiss()
+                        } catch {
+                            errorText = error.localizedDescription
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)

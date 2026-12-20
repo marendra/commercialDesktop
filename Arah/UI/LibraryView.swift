@@ -15,6 +15,11 @@ struct LibraryView: View {
     @State private var editPinned = false
     @State private var editGoalIDs: [UUID] = []
     @State private var confirmDelete = false
+    @State private var loadedNoteID: UUID?
+    @State private var localSaveStatus: SaveStatus = .saved
+    @State private var isDirty = false
+    @State private var pendingSelectionID: UUID?
+    @State private var showDiscardAlert = false
 
     private var allCategories: [String] {
         let existing = Set(store.libraryNotes.map(\.category))
@@ -135,11 +140,17 @@ struct LibraryView: View {
                         TextField("Title", text: $editTitle)
                             .font(.title2.weight(.semibold))
                             .textFieldStyle(.plain)
+                            .onChange(of: editTitle) { _, _ in
+                                if loadedNoteID == note.id && editTitle != note.title { isDirty = true }
+                            }
                         Toggle(isOn: $editPinned) {
                             Label("Pin", systemImage: editPinned ? "pin.fill" : "pin")
                         }
                         .toggleStyle(.button)
                         .controlSize(.small)
+                        .onChange(of: editPinned) { _, _ in
+                            if loadedNoteID == note.id && editPinned != note.isPinned { isDirty = true }
+                        }
                     }
 
                     HStack(spacing: 12) {
@@ -149,9 +160,15 @@ struct LibraryView: View {
                         TextField("Category (e.g. Client GSA)", text: $editCategory)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 180)
+                            .onChange(of: editCategory) { _, _ in
+                                if loadedNoteID == note.id && editCategory != note.category { isDirty = true }
+                            }
                         Menu("Presets") {
                             ForEach(LibraryCategoryPresets.defaults, id: \.self) { preset in
-                                Button(preset) { editCategory = preset }
+                                Button(preset) {
+                                    editCategory = preset
+                                    isDirty = true
+                                }
                             }
                         }
                         .controlSize(.small)
@@ -167,6 +184,9 @@ struct LibraryView: View {
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
+                        .onChange(of: editBody) { _, _ in
+                            if loadedNoteID == note.id && editBody != note.body { isDirty = true }
+                        }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Linked Goals (accessible across every year)")
@@ -178,6 +198,7 @@ struct LibraryView: View {
                             } else {
                                 editGoalIDs.append(toggled)
                             }
+                            isDirty = true
                         }
                         if !note.goalIDs.isEmpty {
                             HStack(spacing: 8) {
@@ -194,19 +215,31 @@ struct LibraryView: View {
                         }
                     }
 
+                    if case .failed(let message) = localSaveStatus {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text("Save failed: \(message). Your text and linked goals are still intact.")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                            Spacer()
+                            Button("Retry") { saveCurrent(note) }
+                                .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
                     HStack {
                         Button("Delete Note", role: .destructive) {
                             confirmDelete = true
                         }
+                        SaveStatusBadge(status: localSaveStatus) {
+                            saveCurrent(note)
+                        }
                         Spacer()
                         Button("Save Note") {
-                            var updated = note
-                            updated.title = editTitle
-                            updated.category = editCategory
-                            updated.body = editBody
-                            updated.isPinned = editPinned
-                            updated.goalIDs = editGoalIDs
-                            Task { try? await store.saveLibraryNote(updated) }
+                            saveCurrent(note)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -217,7 +250,32 @@ struct LibraryView: View {
                 .padding(24)
             }
             .onAppear { sync(note) }
-            .onChange(of: note.id) { _, _ in sync(note) }
+            .onChange(of: note.id) { oldID, newID in
+                guard oldID != newID else { return }
+                if isDirty && loadedNoteID == oldID {
+                    pendingSelectionID = newID
+                    store.selectedLibraryNoteID = oldID
+                    showDiscardAlert = true
+                } else {
+                    sync(note)
+                }
+            }
+            .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
+                Button("Keep Editing", role: .cancel) {
+                    pendingSelectionID = nil
+                }
+                Button("Discard Changes", role: .destructive) {
+                    if let target = pendingSelectionID,
+                       let next = store.libraryNotes.first(where: { $0.id == target }) {
+                        pendingSelectionID = nil
+                        isDirty = false
+                        store.selectedLibraryNoteID = target
+                        sync(next)
+                    }
+                }
+            } message: {
+                Text("You have unsaved edits in this Library note. Discard them to switch notes?")
+            }
             .alert("Delete Library Note?", isPresented: $confirmDelete) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
@@ -235,12 +293,34 @@ struct LibraryView: View {
         }
     }
 
+    private func saveCurrent(_ note: LibraryNote) {
+        var updated = note
+        updated.title = editTitle
+        updated.category = editCategory
+        updated.body = editBody
+        updated.isPinned = editPinned
+        updated.goalIDs = editGoalIDs
+        localSaveStatus = .saving
+        Task {
+            do {
+                try await store.saveLibraryNote(updated)
+                isDirty = false
+                localSaveStatus = .saved
+            } catch {
+                localSaveStatus = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     private func sync(_ note: LibraryNote) {
+        loadedNoteID = note.id
         editTitle = note.title
         editCategory = note.category
         editBody = note.body
         editPinned = note.isPinned
         editGoalIDs = note.goalIDs
+        isDirty = false
+        localSaveStatus = .saved
     }
 }
 

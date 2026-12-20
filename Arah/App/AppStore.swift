@@ -108,12 +108,13 @@ final class AppStore {
     // Computed snapshots cached per load
     var progressSnapshots: [UUID: GoalProgressSnapshot] = [:]
 
-    // Draft management (in-memory ONLY; failed drafts survive lock privately until re-auth & retry)
+    // Draft management (in-memory ONLY; failed drafts are strictly scoped per vault ID)
     var drafts: [DraftKey: EntryDraft] = [:]
     var saveStatus: SaveStatus = .saved
     private var debounceTasks: [DraftKey: Task<Void, Never>] = [:]
-    private var failedDraftsRetainedAcrossLock: [DraftKey: EntryDraft] = [:]
+    private var failedDraftsByVault: [String: [DraftKey: EntryDraft]] = [:]
     private var nextRevision: Int = 1
+    private var isLockInProgress = false
 
     // Global feedback & sheets
     var errorMessage: String?
@@ -221,8 +222,43 @@ final class AppStore {
         }
     }
 
+    /// Testable core unlock completion hook after VaultManager returns an opened vault.
+    func completeUnlock(
+        pointer: ActiveVaultPointer,
+        database: VaultDatabase,
+        rawKey: SensitiveBytes,
+        targetGeneration: Int
+    ) async {
+        sessionGeneration = targetGeneration
+        activePointer = pointer
+        self.database = database
+        sessionKey = rawKey
+        authState = .unlocked
+        // Refresh planning date immediately before displaying Dashboard or routing notifications.
+        refreshTodayIfCrossedMidnight()
+        lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
+        await reloadAllData()
+
+        // Only restore failed drafts that originated from THIS exact vault ID.
+        if let retained = failedDraftsByVault.removeValue(forKey: pointer.activeVaultID), !retained.isEmpty {
+            for (k, d) in retained {
+                drafts[k] = d
+            }
+            saveStatus = .failed("Unsaved edits for this vault were restored in memory. Click Retry Save.")
+        } else {
+            saveStatus = .saved
+        }
+
+        if let route = pendingNotificationRoute {
+            pendingNotificationRoute = nil
+            applyNotificationRoute(route)
+        } else {
+            selectedSection = .dashboard
+        }
+    }
+
     func unlockVault() {
-        guard authState != .unlocking, authState != .unlocked else { return }
+        guard authState != .unlocking, authState != .unlocked, !isLockInProgress else { return }
         let priorState = authState
         authState = .unlocking
         lockMessage = nil
@@ -232,29 +268,12 @@ final class AppStore {
                 let result = try await Task.detached { [vaultManager] in
                     try vaultManager.unlockExistingVault(reason: "Unlock your private Arah vault.")
                 }.value
-                sessionGeneration = targetGeneration
-                activePointer = result.pointer
-                database = result.database
-                sessionKey = result.rawKey
-                authState = .unlocked
-                lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
-                await reloadAllData()
-
-                // Merge any failed drafts kept privately in process memory across lock
-                if !failedDraftsRetainedAcrossLock.isEmpty {
-                    for (k, d) in failedDraftsRetainedAcrossLock {
-                        drafts[k] = d
-                    }
-                    failedDraftsRetainedAcrossLock.removeAll()
-                    saveStatus = .failed("Unsaved edits restored in memory. Click Retry Save.")
-                }
-
-                if let route = pendingNotificationRoute {
-                    pendingNotificationRoute = nil
-                    applyNotificationRoute(route)
-                } else {
-                    selectedSection = .dashboard
-                }
+                await completeUnlock(
+                    pointer: result.pointer,
+                    database: result.database,
+                    rawKey: result.rawKey,
+                    targetGeneration: targetGeneration
+                )
             } catch let error as KeychainError {
                 handleAuthError(error, isFirstLaunch: priorState == .firstLaunch)
             } catch {
@@ -278,34 +297,30 @@ final class AppStore {
         }
     }
 
-    /// Immediately obscures UI, flushes pending drafts safely, retains only failed drafts in memory,
-    /// cancels async timers, closes SQLCipher connection, and zeroes key material.
+    /// Immediately obscures UI and dismisses all sensitive sheets BEFORE the first suspension point.
+    /// Pending edits are then flushed off-UI to the snapshotted database connection; any failed
+    /// drafts are retained strictly under their originating vault ID in process memory.
     func lock(message: String? = nil) async {
         guard authState == .unlocked else { return }
+        isLockInProgress = true
         sessionGeneration += 1
 
-        // Cancel debounced tasks & try flushing edits before closing DB.
+        // 1. Capture private teardown snapshot synchronously before hiding UI.
+        let originVaultID = activePointer?.activeVaultID
+        let pendingDrafts = drafts
+        let dbToClose = database
+        let keyToClear = sessionKey
+
         for (_, task) in debounceTasks { task.cancel() }
         debounceTasks.removeAll()
-        await flushAllDrafts()
 
-        // Preserve any failed drafts strictly in private process memory until re-auth.
-        if case .failed = saveStatus {
-            failedDraftsRetainedAcrossLock = drafts
-        }
-
-        // Obscure UI and clear all sensitive in-memory state immediately.
+        // 2. IMMEDIATELY hide workspace, stop monitors, dismiss ALL sensitive sheets, and clear state.
         authState = .locked
         lockMessage = message
         lockMonitor.stop()
 
-        let dbToClose = database
         database = nil
-        await dbToClose?.close()
-
-        sessionKey?.clear()
         sessionKey = nil
-
         goals = []
         tasks = []
         series = []
@@ -316,6 +331,7 @@ final class AppStore {
         metadata = nil
         progressSnapshots = [:]
         drafts = [:]
+        saveStatus = .saved
         selectedGoalID = nil
         selectedLibraryNoteID = nil
         selectedJournalEntryID = nil
@@ -323,8 +339,52 @@ final class AppStore {
         showNewTaskSheet = false
         showNewNoteSheet = false
         showNewLibraryNoteSheet = false
+        showNewGoalSheet = false
+        showExportBackupSheet = false
         editingTask = nil
         editingGoal = nil
+        preselectedTaskDate = nil
+        preselectedTaskStartMinutes = nil
+        preselectedTaskTitle = nil
+        preselectedTaskGoalID = nil
+        preselectedNoteGoalID = nil
+        preselectedLibraryGoalID = nil
+        newGoalParentID = nil
+        newGoalLevel = nil
+
+        // 3. Flush snapshotted drafts in the background while UI is already obscured.
+        var failedForOrigin: [DraftKey: EntryDraft] = [:]
+        if let dbToClose, !pendingDrafts.isEmpty {
+            for (key, draft) in pendingDrafts {
+                do {
+                    _ = try await dbToClose.upsertUniqueEntry(
+                        localDay: key.day,
+                        type: key.type,
+                        body: draft.body,
+                        goalIDs: draft.goalIDs
+                    )
+                } catch {
+                    failedForOrigin[key] = draft
+                }
+            }
+        }
+
+        if let originVaultID, !failedForOrigin.isEmpty {
+            var existing = failedDraftsByVault[originVaultID] ?? [:]
+            for (k, d) in failedForOrigin {
+                existing[k] = d
+            }
+            failedDraftsByVault[originVaultID] = existing
+        }
+
+        await dbToClose?.close()
+        keyToClear?.clear()
+        isLockInProgress = false
+    }
+
+    /// Used by tests & AppStore diagnostics to inspect vault-scoped retained draft count.
+    func retainedFailedDraftCount(for vaultID: String) -> Int {
+        failedDraftsByVault[vaultID]?.count ?? 0
     }
 
     // MARK: - Reload & Calendar Refresh
@@ -407,6 +467,7 @@ final class AppStore {
     }
 
     func updateDraft(day: LocalDay, type: EntryType, body: String, goalIDs: [UUID]) {
+        guard authState == .unlocked, !isLockInProgress else { return }
         let key = DraftKey(day: day, type: type)
         let rev = nextRevision
         nextRevision += 1
@@ -461,6 +522,17 @@ final class AppStore {
     var hasUnsavedFailedDraft: Bool {
         if case .failed = saveStatus { return true }
         return false
+    }
+
+    var hasPendingOrFailedDrafts: Bool {
+        !drafts.isEmpty || hasUnsavedFailedDraft
+    }
+
+    /// Flushes all pending drafts before app termination and returns whether every write succeeded.
+    func flushDraftsForTermination() async -> Bool {
+        guard authState == .unlocked else { return true }
+        await flushAllDrafts()
+        return drafts.isEmpty && !hasUnsavedFailedDraft
     }
 
     private func mergeEntry(_ entry: Entry) {
@@ -715,9 +787,16 @@ final class AppStore {
 
     func performRestore(from backupURL: URL, passphrase: SensitiveBytes) async throws {
         let existing = activePointer
-        // Require flushing current vault before switching
+        // Require flushing current vault before switching; refuse to switch if writes failed.
         if authState == .unlocked {
             await flushAllDrafts()
+            if hasUnsavedFailedDraft {
+                throw SQLCipherError.sqlFailed(
+                    code: -1,
+                    message: "Save or retry your pending edits before restoring another vault.",
+                    sql: ""
+                )
+            }
         }
         let newPointer = try await Task.detached { [vaultManager] in
             try vaultManager.restoreIntoNewVault(
@@ -742,6 +821,11 @@ final class AppStore {
     func rollbackToPreviousVault() async {
         do {
             if authState == .unlocked {
+                await flushAllDrafts()
+                if hasUnsavedFailedDraft {
+                    errorMessage = "Resolve or retry unsaved edits before rolling back to the previous vault."
+                    return
+                }
                 await lock()
             }
             let rolled = try vaultManager.rollbackToPreviousVault()
