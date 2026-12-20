@@ -1,0 +1,1444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arah — Developer Architecture &amp; AI Flow Guide</title>
+  <style>
+    :root {
+      --bg: #f6f7f6;
+      --surface: #ffffff;
+      --surface-2: #f0f4f3;
+      --text: #14201f;
+      --muted: #526361;
+      --subtle: #788886;
+      --border: #d7e0de;
+      --accent: #0f766e;
+      --accent-soft: #e4f3f1;
+      --accent-ink: #0a4f49;
+      --model-bg: #fff4e5;
+      --model-border: #d97706;
+      --model-ink: #92400e;
+      --guard-bg: #e7f6f4;
+      --guard-border: #0f766e;
+      --guard-ink: #0a4f49;
+      --db-bg: #eef2ff;
+      --db-border: #4f46e5;
+      --db-ink: #312e81;
+      --danger-bg: #fef2f2;
+      --danger-border: #dc2626;
+      --danger-ink: #991b1b;
+      --shadow: 0 1px 2px rgba(20, 32, 31, 0.05), 0 8px 24px rgba(20, 32, 31, 0.04);
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0d1414;
+        --surface: #131e1e;
+        --surface-2: #192626;
+        --text: #e6efee;
+        --muted: #9eb0ad;
+        --subtle: #6f8481;
+        --border: #253635;
+        --accent: #2dd4bf;
+        --accent-soft: #103532;
+        --accent-ink: #99f6e4;
+        --model-bg: #2c2010;
+        --model-border: #f59e0b;
+        --model-ink: #fcd34d;
+        --guard-bg: #10322f;
+        --guard-border: #2dd4bf;
+        --guard-ink: #99f6e4;
+        --db-bg: #1c1e36;
+        --db-border: #818cf8;
+        --db-ink: #c7d2fe;
+        --danger-bg: #2e1515;
+        --danger-border: #f87171;
+        --danger-ink: #fca5a5;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 30px rgba(0, 0, 0, 0.25);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0d1414;
+      --surface: #131e1e;
+      --surface-2: #192626;
+      --text: #e6efee;
+      --muted: #9eb0ad;
+      --subtle: #6f8481;
+      --border: #253635;
+      --accent: #2dd4bf;
+      --accent-soft: #103532;
+      --accent-ink: #99f6e4;
+      --model-bg: #2c2010;
+      --model-border: #f59e0b;
+      --model-ink: #fcd34d;
+      --guard-bg: #10322f;
+      --guard-border: #2dd4bf;
+      --guard-ink: #99f6e4;
+      --db-bg: #1c1e36;
+      --db-border: #818cf8;
+      --db-ink: #c7d2fe;
+      --danger-bg: #2e1515;
+      --danger-border: #f87171;
+      --danger-ink: #fca5a5;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.58;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 22px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #0f766e, #0b4f4a);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-group {
+      margin: 10px 0 4px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--subtle);
+      padding: 0 10px;
+    }
+
+    nav a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    nav a:hover,
+    nav a.active {
+      background: var(--accent-soft);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
+    .aside-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--subtle);
+    }
+
+    .theme-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .theme-btn:hover { border-color: var(--accent); }
+
+    /* Main */
+    main {
+      padding: 36px clamp(20px, 4vw, 56px) 80px;
+      max-width: 1120px;
+      width: 100%;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+      margin-bottom: 26px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-ink);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .hero h2 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 3vw, 32px);
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 68ch;
+      font-size: 15px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .stat {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .stat .num {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .stat .lbl {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    section {
+      margin-top: 34px;
+      scroll-margin-top: 22px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    section h3 {
+      margin: 0;
+      font-size: 21px;
+      letter-spacing: -0.02em;
+    }
+
+    .section-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--subtle);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+
+    .card p:first-child { margin-top: 0; }
+    .card p:last-child { margin-bottom: 0; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+
+    /* Legend Pills */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 0 0 14px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 11px;
+      border: 1px solid transparent;
+    }
+
+    .pill-guard { background: var(--guard-bg); border-color: var(--guard-border); color: var(--guard-ink); }
+    .pill-model { background: var(--model-bg); border-color: var(--model-border); color: var(--model-ink); }
+    .pill-db    { background: var(--db-bg);    border-color: var(--db-border);    color: var(--db-ink); }
+    .pill-stop  { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-ink); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+
+    .tab-btn:hover { border-color: var(--accent); color: var(--text); }
+    .tab-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    :root[data-theme="dark"] .tab-btn.active { color: #042f2e; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .tab-btn.active { color: #042f2e; }
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Diagrams */
+    .diagram-wrap {
+      overflow-x: auto;
+      padding: 8px 2px;
+    }
+
+    svg.diagram {
+      width: 100%;
+      min-width: 720px;
+      height: auto;
+      display: block;
+      font-family: var(--sans);
+    }
+
+    svg .box {
+      fill: var(--surface-2);
+      stroke: var(--border);
+      stroke-width: 1.5;
+      rx: 10;
+      ry: 10;
+    }
+
+    svg .box-guard {
+      fill: var(--guard-bg);
+      stroke: var(--guard-border);
+      stroke-width: 1.6;
+      rx: 10;
+      ry: 10;
+    }
+
+    svg .box-model {
+      fill: var(--model-bg);
+      stroke: var(--model-border);
+      stroke-width: 1.6;
+      stroke-dasharray: 5 3;
+      rx: 10;
+      ry: 10;
+    }
+
+    svg .box-db {
+      fill: var(--db-bg);
+      stroke: var(--db-border);
+      stroke-width: 1.6;
+      rx: 10;
+      ry: 10;
+    }
+
+    svg .box-danger {
+      fill: var(--danger-bg);
+      stroke: var(--danger-border);
+      stroke-width: 1.6;
+      rx: 10;
+      ry: 10;
+    }
+
+    svg .t-title {
+      fill: var(--text);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    svg .t-sub {
+      fill: var(--muted);
+      font-size: 10.5px;
+    }
+
+    svg .t-mono {
+      fill: var(--subtle);
+      font-size: 9.5px;
+      font-family: var(--mono);
+    }
+
+    svg .t-guard { fill: var(--guard-ink); }
+    svg .t-model { fill: var(--model-ink); }
+    svg .t-db    { fill: var(--db-ink); }
+    svg .t-danger { fill: var(--danger-ink); }
+
+    svg .edge {
+      stroke: var(--muted);
+      stroke-width: 1.5;
+      fill: none;
+    }
+
+    svg .edge-accent {
+      stroke: var(--accent);
+      stroke-width: 1.8;
+      fill: none;
+    }
+
+    svg .edge-model {
+      stroke: var(--model-border);
+      stroke-width: 1.6;
+      stroke-dasharray: 4 3;
+      fill: none;
+    }
+
+    svg .edge-danger {
+      stroke: var(--danger-border);
+      stroke-width: 1.6;
+      fill: none;
+    }
+
+    svg .edge-label {
+      fill: var(--muted);
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+
+    /* Callouts */
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--accent-soft);
+      padding: 12px 14px;
+      border-radius: 0 10px 10px 0;
+      font-size: 13.5px;
+      margin-top: 14px;
+      color: var(--text);
+    }
+
+    .callout.warn {
+      border-left-color: var(--model-border);
+      background: var(--model-bg);
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.88em;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    /* Tables & File Map */
+    .search-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .search-input {
+      flex: 1 1 240px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+    }
+
+    .search-input:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .chip-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+      font-weight: 700;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .mono { font-family: var(--mono); font-size: 12px; }
+
+    .shortcut-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+
+    .shortcut-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 13px;
+    }
+
+    .shortcut-item strong { display: block; font-size: 13px; margin-bottom: 3px; }
+    .shortcut-item .phrase { font-size: 12px; color: var(--accent-ink); font-family: var(--mono); }
+    .shortcut-item .dest { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+
+    ul.clean {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    ul.clean li { margin-bottom: 5px; }
+    ul.clean strong { color: var(--text); }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { position: relative; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M5 19L19 5L14 19L11.2 12.8L5 10L19 5" stroke="#fff" stroke-width="2" stroke-linejoin="round" fill="#fff"/>
+            <circle cx="11.2" cy="12.8" r="2.2" fill="#f59e0b"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Arah Dev Guide</h1>
+          <span>com.marendra.arah · v2</span>
+        </div>
+      </div>
+
+      <nav id="toc">
+        <div class="nav-group">Architecture</div>
+        <a href="#overview" class="active">Overview</a>
+        <a href="#layers">System Layers Diagram</a>
+        <a href="#ai-flows">On-Device AI Flows</a>
+        <a href="#model-reality">Why the ~3B Model Is Safe</a>
+
+        <div class="nav-group">Core Logic</div>
+        <a href="#security">Security, Lock &amp; Backup</a>
+        <a href="#domain">Domain Rules &amp; Schema</a>
+        <a href="#siri">Siri Shortcuts (10/10)</a>
+
+        <div class="nav-group">Reference</div>
+        <a href="#files">Interactive File Map</a>
+        <a href="#build">Build, Signing &amp; Tests</a>
+      </nav>
+
+      <div class="aside-footer">
+        <button class="theme-btn" id="themeToggle" type="button">
+          <span>Appearance</span>
+          <span id="themeLabel">Auto</span>
+        </button>
+        <div>100% offline HTML — zero external CDNs or telemetry.</div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="hero" id="overview">
+        <div class="eyebrow">NATIVE macOS 14+ · SWIFT 6 STRICT CONCURRENCY · SQLCIPHER 4</div>
+        <h2>How Arah Works Under the Hood</h2>
+        <p>
+          Arah is a local-only, encrypted personal direction app built around one iron rule:
+          <strong>Swift owns the truth; on-device AI only proposes or summarizes.</strong>
+          No cloud backend, no network entitlements, no system SQLite mixing, and no silent writes.
+        </p>
+
+        <div class="stats">
+          <div class="stat"><div class="num">40</div><div class="lbl">Swift source files</div></div>
+          <div class="stat"><div class="num">64 / 64</div><div class="lbl">Unit &amp; integration tests</div></div>
+          <div class="stat"><div class="num">10 / 10</div><div class="lbl">Siri App Shortcuts</div></div>
+          <div class="stat"><div class="num">v2</div><div class="lbl">SQLCipher schema version</div></div>
+          <div class="stat"><div class="num">WIB</div><div class="lbl">Fixed Asia/Jakarta planning</div></div>
+        </div>
+      </header>
+
+      <!-- 1. System Layers -->
+      <section id="layers">
+        <div class="section-head">
+          <h3>1. System Architecture Layers</h3>
+          <span class="section-tag">MainActor UI → Domain Logic → Serialized Actor DB</span>
+        </div>
+        <div class="card">
+          <div class="legend">
+            <span class="pill pill-guard">Swift Guard / Deterministic Truth</span>
+            <span class="pill pill-model">Optional On-Device Model (~3B, macOS 26+)</span>
+            <span class="pill pill-db">Encrypted SQLCipher 4 Vault</span>
+          </div>
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 390" role="img" aria-label="Arah system architecture diagram">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)" />
+                </marker>
+                <marker id="arrowTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+                <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--model-border)" />
+                </marker>
+              </defs>
+
+              <!-- Entry & UI Layer -->
+              <rect x="20" y="16" width="840" height="72" class="box" />
+              <text x="36" y="36" class="t-mono">UI &amp; ENTRY POINTS (@MainActor · SwiftUI)</text>
+              <rect x="36" y="45" width="132" height="32" class="box-guard" />
+              <text x="102" y="65" text-anchor="middle" class="t-title t-guard" style="font-size:11px;">MainRootView</text>
+              <rect x="180" y="45" width="142" height="32" class="box-guard" />
+              <text x="251" y="65" text-anchor="middle" class="t-title t-guard" style="font-size:11px;">Today · Week · Goals</text>
+              <rect x="334" y="45" width="132" height="32" class="box-guard" />
+              <text x="400" y="65" text-anchor="middle" class="t-title t-guard" style="font-size:11px;">Journal · Library</text>
+              <rect x="478" y="45" width="118" height="32" class="box-guard" />
+              <text x="537" y="65" text-anchor="middle" class="t-title t-guard" style="font-size:11px;">AskArahView</text>
+              <rect x="608" y="45" width="124" height="32" class="box-guard" />
+              <text x="670" y="65" text-anchor="middle" class="t-title t-guard" style="font-size:11px;">VoiceCaptureView</text>
+              <rect x="744" y="45" width="102" height="32" class="box" />
+              <text x="795" y="65" text-anchor="middle" class="t-title" style="font-size:11px;">MenuBarExtra</text>
+
+              <!-- Arrows UI -> AppStore -->
+              <line x1="440" y1="88" x2="440" y2="112" class="edge-accent" marker-end="url(#arrowTeal)" />
+
+              <!-- App State Layer -->
+              <rect x="110" y="114" width="660" height="66" class="box-guard" />
+              <text x="440" y="137" text-anchor="middle" class="t-title t-guard">AppStore (@Observable @MainActor)</text>
+              <text x="440" y="155" text-anchor="middle" class="t-sub">Single UI state owner · debounced saves (400 ms) · mutual exclusion: voice / voiceCapture / askArah</text>
+              <text x="440" y="170" text-anchor="middle" class="t-mono">Lock teardown clears drafts, closes DB, cancels audio/model tasks immediately</text>
+
+              <!-- Side Services: Siri -->
+              <rect x="20" y="118" width="76" height="58" class="box" />
+              <text x="58" y="143" text-anchor="middle" class="t-title" style="font-size:11px;">Siri</text>
+              <text x="58" y="158" text-anchor="middle" class="t-mono">10 Intents</text>
+              <line x1="96" y1="147" x2="108" y2="147" class="edge" marker-end="url(#arrow)" />
+
+              <!-- Side Services: FoundationModels -->
+              <rect x="784" y="118" width="76" height="58" class="box-model" />
+              <text x="822" y="141" text-anchor="middle" class="t-title t-model" style="font-size:10px;">Apple AI</text>
+              <text x="822" y="155" text-anchor="middle" class="t-mono t-model">~3B Local</text>
+              <text x="822" y="167" text-anchor="middle" class="t-mono t-model">No DB</text>
+              <line x1="770" y1="147" x2="782" y2="147" class="edge-model" marker-end="url(#arrowAmber)" />
+
+              <!-- Arrows AppStore -> Domain & Services -->
+              <line x1="250" y1="180" x2="250" y2="208" class="edge-accent" marker-end="url(#arrowTeal)" />
+              <line x1="650" y1="180" x2="650" y2="208" class="edge" marker-end="url(#arrow)" />
+
+              <!-- Domain Layer -->
+              <rect x="20" y="210" width="510" height="72" class="box" />
+              <text x="36" y="229" class="t-mono">PURE DOMAIN LAYER (Sendable · zero UI · fully unit-tested)</text>
+              <rect x="36" y="238" width="114" height="33" class="box-guard" />
+              <text x="93" y="258" text-anchor="middle" class="t-title t-guard" style="font-size:10.5px;">Models.swift</text>
+              <rect x="158" y="238" width="114" height="33" class="box-guard" />
+              <text x="215" y="258" text-anchor="middle" class="t-title t-guard" style="font-size:10.5px;">DomainLogic</text>
+              <rect x="280" y="238" width="114" height="33" class="box-guard" />
+              <text x="337" y="258" text-anchor="middle" class="t-title t-guard" style="font-size:10.5px;">PlanningCalendar</text>
+              <rect x="402" y="238" width="114" height="33" class="box-guard" />
+              <text x="459" y="258" text-anchor="middle" class="t-title t-guard" style="font-size:10.5px;">Ask / Voice Parsers</text>
+
+              <!-- Services Layer -->
+              <rect x="546" y="210" width="314" height="72" class="box" />
+              <text x="562" y="229" class="t-mono">macOS SYSTEM SERVICES</text>
+              <rect x="562" y="238" width="136" height="33" class="box" />
+              <text x="630" y="258" text-anchor="middle" class="t-title" style="font-size:10.5px;">VoiceSpeech (On-device)</text>
+              <rect x="708" y="238" width="136" height="33" class="box" />
+              <text x="776" y="258" text-anchor="middle" class="t-title" style="font-size:10.5px;">Lock · Notif · Launch</text>
+
+              <!-- Arrows -> Persistence & Security -->
+              <line x1="275" y1="282" x2="275" y2="306" class="edge-accent" marker-end="url(#arrowTeal)" />
+              <line x1="700" y1="282" x2="700" y2="306" class="edge" marker-end="url(#arrow)" />
+
+              <!-- Persistence Layer -->
+              <rect x="20" y="308" width="510" height="68" class="box-db" />
+              <text x="36" y="328" class="t-mono t-db">PERSISTENCE (Off MainActor)</text>
+              <text x="36" y="348" class="t-title t-db">actor VaultDatabase → SQLCipherConnection (SQLCipher.swift 4.22.0)</text>
+              <text x="36" y="364" class="t-sub">Bound parameters · FK enforced · DELETE journal · append-only events · BackupService</text>
+
+              <!-- Security Layer -->
+              <rect x="546" y="308" width="314" height="68" class="box-danger" />
+              <text x="562" y="328" class="t-mono t-danger">SECURITY &amp; SANDBOX</text>
+              <text x="562" y="348" class="t-title t-danger" style="font-size:12px;">Data Protection Keychain</text>
+              <text x="562" y="364" class="t-sub">LAContext .userPresence · App-Scope Bookmarks</text>
+            </svg>
+          </div>
+          <div class="callout">
+            <strong>Key invariant:</strong> Zero system SQLite linkage (<code>otool -L</code> confirms zero <code>libsqlite3</code>),
+            zero network entitlements, and <code>VaultDatabase</code> runs as a single serialized Swift <code>actor</code> off the main actor.
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. On-Device AI Flows (Interactive Tabs) -->
+      <section id="ai-flows">
+        <div class="section-head">
+          <h3>2. On-Device AI &amp; Hybrid Flows</h3>
+          <span class="section-tag">Deterministic Swift first · Model assists · Swift validates</span>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="AI flow selector">
+          <button class="tab-btn active" type="button" data-tab="flow-ask">Flow A · Ask Arah (Read-Only Q&amp;A)</button>
+          <button class="tab-btn" type="button" data-tab="flow-capture">Flow B · Unified Voice Capture (⌘⇧M)</button>
+          <button class="tab-btn" type="button" data-tab="flow-reflect">Flow C · Morning Reflection &amp; EnglishCoach</button>
+        </div>
+
+        <!-- TAB A: Ask Arah -->
+        <div class="tab-panel active card" id="flow-ask">
+          <p>
+            <strong>Purpose:</strong> Answer questions across your unlocked vault (<em>"What did Medco decide last week?"</em>)
+            with exact counts, deduplicated links, and clickable citations — <strong>read-only, never mutates data.</strong>
+          </p>
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 285" role="img" aria-label="Ask Arah hybrid AI flow diagram">
+              <defs>
+                <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+                <marker id="a1m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--model-border)" />
+                </marker>
+              </defs>
+
+              <!-- Row 1: Input -> Deterministic Parser -> Branch -->
+              <rect x="16" y="34" width="138" height="62" class="box" />
+              <text x="85" y="59" text-anchor="middle" class="t-title">1. Question</text>
+              <text x="85" y="75" text-anchor="middle" class="t-sub">Typed or VoiceSpeech</text>
+              <text x="85" y="88" text-anchor="middle" class="t-mono">⌘⇧K</text>
+
+              <line x1="154" y1="65" x2="180" y2="65" class="edge-accent" marker-end="url(#a1)" />
+
+              <rect x="182" y="34" width="154" height="62" class="box-guard" />
+              <text x="259" y="56" text-anchor="middle" class="t-title t-guard">2. AskParser</text>
+              <text x="259" y="72" text-anchor="middle" class="t-sub">Fast deterministic path</text>
+              <text x="259" y="86" text-anchor="middle" class="t-mono">Subject · WIB dates</text>
+
+              <!-- Fast path -->
+              <line x1="336" y1="54" x2="496" y2="54" class="edge-accent" marker-end="url(#a1)" />
+              <text x="416" y="47" text-anchor="middle" class="edge-label">Understood (no AI needed)</text>
+
+              <!-- Fallback path to Model -->
+              <path d="M 259 96 L 259 138 L 350 138" class="edge-model" marker-end="url(#a1m)" />
+              <text x="295" y="131" text-anchor="middle" class="edge-label">Unresolved</text>
+
+              <rect x="352" y="108" width="166" height="60" class="box-model" />
+              <text x="435" y="130" text-anchor="middle" class="t-title t-model">3. interpretQuery</text>
+              <text x="435" y="145" text-anchor="middle" class="t-sub">FoundationModels JSON</text>
+              <text x="435" y="159" text-anchor="middle" class="t-mono t-model">ZERO DB access</text>
+
+              <line x1="518" y1="138" x2="548" y2="138" class="edge-model" marker-end="url(#a1m)" />
+
+              <rect x="550" y="108" width="174" height="60" class="box-guard" />
+              <text x="637" y="130" text-anchor="middle" class="t-title t-guard">4. AskInterpreterValidator</text>
+              <text x="637" y="145" text-anchor="middle" class="t-sub">Checks subject in question</text>
+              <text x="637" y="159" text-anchor="middle" class="t-mono">PlanningCalendar WIB</text>
+
+              <!-- Connect validator -> Clarify OR Engine -->
+              <line x1="724" y1="138" x2="754" y2="138" class="edge-danger" marker-end="url(#a1)" />
+              <rect x="756" y="114" width="108" height="48" class="box-danger" />
+              <text x="810" y="135" text-anchor="middle" class="t-title t-danger" style="font-size:11px;">Clarify UI</text>
+              <text x="810" y="150" text-anchor="middle" class="t-sub">Concrete choices</text>
+
+              <path d="M 637 108 L 637 96" class="edge-accent" marker-end="url(#a1)" />
+
+              <!-- Step 5: AskArahEngine -->
+              <rect x="498" y="34" width="212" height="62" class="box-db" />
+              <text x="604" y="55" text-anchor="middle" class="t-title t-db">5. AskArahEngine</text>
+              <text x="604" y="71" text-anchor="middle" class="t-sub">Full in-memory snapshot query</text>
+              <text x="604" y="85" text-anchor="middle" class="t-mono">canonicalSummaryPrompt</text>
+
+              <line x1="710" y1="65" x2="754" y2="65" class="edge-accent" marker-end="url(#a1)" />
+              <rect x="756" y="34" width="108" height="62" class="box-guard" />
+              <text x="810" y="58" text-anchor="middle" class="t-title t-guard" style="font-size:11.5px;">Answer UI</text>
+              <text x="810" y="74" text-anchor="middle" class="t-sub">Counts + links</text>
+              <text x="810" y="87" text-anchor="middle" class="t-mono">No AI needed</text>
+
+              <!-- Row 2 (Optional Summarize on Request) -->
+              <path d="M 604 96 L 604 190 L 182 190 L 182 210" class="edge-accent" marker-end="url(#a1)" />
+              <text x="392" y="184" text-anchor="middle" class="edge-label">Optional: User clicks "Summarize locally" (canonical prompt + selected excerpts ONLY)</text>
+
+              <rect x="96" y="212" width="194" height="58" class="box-model" />
+              <text x="193" y="234" text-anchor="middle" class="t-title t-model">6. AskSummarizer.summarize</text>
+              <text x="193" y="249" text-anchor="middle" class="t-sub">Treats records as passive data</text>
+              <text x="193" y="262" text-anchor="middle" class="t-mono t-model">Ignores prompt injection</text>
+
+              <line x1="290" y1="241" x2="338" y2="241" class="edge-model" marker-end="url(#a1m)" />
+
+              <rect x="340" y="212" width="224" height="58" class="box-guard" />
+              <text x="452" y="234" text-anchor="middle" class="t-title t-guard">7. parseAndValidate Citations</text>
+              <text x="452" y="249" text-anchor="middle" class="t-sub">Requires SOURCES: id1, id2 ∈ allowedIDs</text>
+              <text x="452" y="262" text-anchor="middle" class="t-mono">Rejects hallucinated or missing IDs</text>
+
+              <line x1="564" y1="241" x2="612" y2="241" class="edge-accent" marker-end="url(#a1)" />
+
+              <rect x="614" y="212" width="250" height="58" class="box-guard" />
+              <text x="739" y="234" text-anchor="middle" class="t-title t-guard">Verified Summary + Coverage</text>
+              <text x="739" y="249" text-anchor="middle" class="t-sub">Clickable [1] citations open source record</text>
+              <text x="739" y="262" text-anchor="middle" class="t-mono">Shows selectedCount / totalCount</text>
+            </svg>
+          </div>
+          <ul class="clean">
+            <li><strong>Stale-prompt protection:</strong> Changing a client filter (e.g., Medco → ABC) rebuilds <code>AskAnswer</code> and <code>canonicalSummaryPrompt</code> together, cancelling any in-flight summary via generation tokens.</li>
+            <li><strong>Dirty-draft guard:</strong> Summarization disables automatically when the text field diverges from <code>rawSubmittedInput</code> (and re-enables on undo).</li>
+            <li><strong>Crossing weeks:</strong> <code>answerPeriodSummary</code> uses <code>range.contains($0.localDay)</code> so multi-week summaries include every weekly review whose Monday falls inside the range.</li>
+          </ul>
+        </div>
+
+        <!-- TAB B: Voice Capture -->
+        <div class="tab-panel card" id="flow-capture">
+          <p>
+            <strong>Purpose:</strong> One unified mic button (<code>⌘⇧M</code>, toolbar, menu bar, or Siri) to talk freely in English and save to
+            <strong>Journal</strong>, <strong>Task</strong>, <strong>Knowledge Base</strong>, or hand off to <strong>Ask Arah</strong> — always previewed before saving.
+          </p>
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 265" role="img" aria-label="Unified Voice Capture AI flow diagram">
+              <defs>
+                <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+                <marker id="a2m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--model-border)" />
+                </marker>
+              </defs>
+
+              <rect x="14" y="34" width="142" height="66" class="box" />
+              <text x="85" y="57" text-anchor="middle" class="t-title">1. Manual Record</text>
+              <text x="85" y="73" text-anchor="middle" class="t-sub">VoiceSpeech (local)</text>
+              <text x="85" y="87" text-anchor="middle" class="t-mono">Never auto-starts</text>
+
+              <line x1="156" y1="67" x2="184" y2="67" class="edge-accent" marker-end="url(#a2)" />
+
+              <rect x="186" y="34" width="166" height="66" class="box-guard" />
+              <text x="269" y="57" text-anchor="middle" class="t-title t-guard">2. VoiceCaptureParser</text>
+              <text x="269" y="73" text-anchor="middle" class="t-sub">Classifies prefix, WIB date,</text>
+              <text x="269" y="87" text-anchor="middle" class="t-sub">clock time &amp; goal hint</text>
+
+              <!-- Low confidence -> Model -->
+              <path d="M 269 100 L 269 156 L 320 156" class="edge-model" marker-end="url(#a2m)" />
+              <text x="246" y="138" text-anchor="end" class="edge-label">Low confidence</text>
+
+              <rect x="322" y="124" width="180" height="64" class="box-model" />
+              <text x="412" y="147" text-anchor="middle" class="t-title t-model">3. ModelInterpreter</text>
+              <text x="412" y="162" text-anchor="middle" class="t-sub">JSON-only proposal</text>
+              <text x="412" y="176" text-anchor="middle" class="t-mono t-model">FoundationModels (macOS 26+)</text>
+
+              <line x1="502" y1="156" x2="532" y2="156" class="edge-model" marker-end="url(#a2m)" />
+
+              <rect x="534" y="124" width="184" height="64" class="box-guard" />
+              <text x="626" y="147" text-anchor="middle" class="t-title t-guard">4. VoiceCaptureValidator</text>
+              <text x="626" y="162" text-anchor="middle" class="t-sub">Rejects hallucinated goals</text>
+              <text x="626" y="176" text-anchor="middle" class="t-mono">Matches active goals only</text>
+
+              <path d="M 626 124 L 626 100" class="edge-accent" marker-end="url(#a2)" />
+              <line x1="352" y1="67" x2="496" y2="67" class="edge-accent" marker-end="url(#a2)" />
+              <text x="424" y="60" text-anchor="middle" class="edge-label">High confidence</text>
+
+              <rect x="498" y="34" width="218" height="66" class="box-guard" />
+              <text x="607" y="56" text-anchor="middle" class="t-title t-guard">5. Editable Preview Card</text>
+              <text x="607" y="72" text-anchor="middle" class="t-sub">Switch destination · warnings</text>
+              <text x="607" y="87" text-anchor="middle" class="t-mono">Optional Polish English</text>
+
+              <line x1="716" y1="67" x2="744" y2="67" class="edge-accent" marker-end="url(#a2)" />
+
+              <rect x="746" y="20" width="120" height="94" class="box-db" />
+              <text x="806" y="42" text-anchor="middle" class="t-title t-db" style="font-size:11.5px;">Save (⌘↩)</text>
+              <text x="806" y="60" text-anchor="middle" class="t-sub">→ Journal Entry</text>
+              <text x="806" y="74" text-anchor="middle" class="t-sub">→ Task Item</text>
+              <text x="806" y="88" text-anchor="middle" class="t-sub">→ Library Note</text>
+              <text x="806" y="102" text-anchor="middle" class="t-sub">→ Ask Arah</text>
+
+              <rect x="14" y="210" width="852" height="40" class="box" />
+              <text x="440" y="234" text-anchor="middle" class="t-sub">
+                <tspan font-weight="700" fill="var(--text)">Safety fallback:</tspan>
+                If macOS &lt; 26, model unavailable, invalid JSON, or cancelled → stays on deterministic draft with clear inline warning. Lock destroys session immediately.
+              </text>
+            </svg>
+          </div>
+          <ul class="clean">
+            <li><strong>Speech backend:</strong> macOS 26+ uses <code>SpeechTranscriber</code> (progressive local transcription); macOS 14–15 uses <code>SFSpeechRecognizer</code> with <code>requiresOnDeviceRecognition = true</code>.</li>
+            <li><strong>4-second finish deadline:</strong> When you hit Stop, Arah waits up to 4 seconds for final words before gracefully unlocking the UI.</li>
+            <li><strong>Goal-hint anti-hallucination:</strong> <code>VoiceCaptureValidator</code> discards any model-proposed <code>goalHint</code> that does not literally appear in your transcript, and never picks an unrelated client when zero goals match.</li>
+          </ul>
+        </div>
+
+        <!-- TAB C: Morning Reflection -->
+        <div class="tab-panel card" id="flow-reflect">
+          <p>
+            <strong>Purpose:</strong> Guided 3-prompt morning check-in (Yesterday / Today / Blocker or Learning) that protects existing handwritten text using a baseline snapshot check.
+          </p>
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 185" role="img" aria-label="Morning Voice Reflection and EnglishCoach flow">
+              <defs>
+                <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+                <marker id="a3m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--model-border)" />
+                </marker>
+              </defs>
+
+              <rect x="20" y="34" width="166" height="66" class="box" />
+              <text x="103" y="58" text-anchor="middle" class="t-title">1. Open Reflection</text>
+              <text x="103" y="74" text-anchor="middle" class="t-sub">Captures baseline snapshot</text>
+              <text x="103" y="88" text-anchor="middle" class="t-mono">3 morning fields</text>
+
+              <line x1="186" y1="67" x2="218" y2="67" class="edge-accent" marker-end="url(#a3)" />
+
+              <rect x="220" y="34" width="166" height="66" class="box" />
+              <text x="303" y="58" text-anchor="middle" class="t-title">2. Record Answers</text>
+              <text x="303" y="74" text-anchor="middle" class="t-sub">Per-prompt English audio</text>
+              <text x="303" y="88" text-anchor="middle" class="t-mono">VoiceSpeech.swift</text>
+
+              <line x1="386" y1="67" x2="418" y2="67" class="edge-model" marker-end="url(#a3m)" />
+
+              <rect x="420" y="34" width="174" height="66" class="box-model" />
+              <text x="507" y="56" text-anchor="middle" class="t-title t-model">3. EnglishCoach</text>
+              <text x="507" y="72" text-anchor="middle" class="t-sub">Optional proofreading</text>
+              <text x="507" y="87" text-anchor="middle" class="t-mono t-model">Keeps names &amp; facts</text>
+
+              <line x1="594" y1="67" x2="626" y2="67" class="edge-accent" marker-end="url(#a3)" />
+
+              <rect x="628" y="34" width="232" height="66" class="box-guard" />
+              <text x="744" y="56" text-anchor="middle" class="t-title t-guard">4. Baseline Guard &amp; Apply</text>
+              <text x="744" y="72" text-anchor="middle" class="t-sub">If day or draft changed while open,</text>
+              <text x="744" y="87" text-anchor="middle" class="t-sub">forces re-review before writing</text>
+
+              <rect x="20" y="122" width="840" height="44" class="box-db" />
+              <text x="440" y="148" text-anchor="middle" class="t-title t-db" style="font-size:12px;">
+                Appends to morning drafts → debounced 400 ms encrypted save → optional "Create task" handoff
+              </text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Why the ~3B Model Is Safe -->
+      <section id="model-reality">
+        <div class="section-head">
+          <h3>3. Design Philosophy: Using Apple's ~3B Local Model Safely</h3>
+          <span class="section-tag">FoundationModels · ~1 GB quantized · Zero cost · Offline</span>
+        </div>
+        <div class="grid-3">
+          <div class="card">
+            <h4 style="margin:0 0 8px;">Good at (Used in Arah)</h4>
+            <ul class="clean">
+              <li><strong>Intent &amp; slot extraction</strong> from short spoken notes (JSON-only).</li>
+              <li><strong>Short summarization</strong> of selected excerpts (with citation IDs).</li>
+              <li><strong>English proofreading</strong> of spoken reflections via <code>EnglishCoach</code>.</li>
+              <li><strong>Instant, private, offline</strong> — zero API fees or cloud exposure.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4 style="margin:0 0 8px;">Weak at (Never Trusted With)</h4>
+            <ul class="clean">
+              <li>Exact counts, deduplication, or arithmetic.</li>
+              <li>Calendar math (<code>Asia/Jakarta</code> weeks, rollovers).</li>
+              <li>Large full-year context dumps.</li>
+              <li>Guessing clients or writing silently to the vault.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4 style="margin:0 0 8px;">Swift Guardrails</h4>
+            <ul class="clean">
+              <li><strong>Zero DB access</strong> for every model session.</li>
+              <li><strong>Evidence checks:</strong> subjects must appear in user input.</li>
+              <li><strong>Strict citations:</strong> bad <code>SOURCES:</code> ID fails whole summary.</li>
+              <li><strong>Manual commit:</strong> user always clicks Save on mutations.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Security, Lock & Backup -->
+      <section id="security">
+        <div class="section-head">
+          <h3>4. Security, Vault Lock &amp; Portable Backup Flow</h3>
+          <span class="section-tag">Keychain (.userPresence) · SQLCipher 4 · Atomic Rollback</span>
+        </div>
+        <div class="card">
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 225" role="img" aria-label="Security, lock, and backup lifecycle diagram">
+              <defs>
+                <marker id="as" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+                <marker id="asd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--danger-border)" />
+                </marker>
+              </defs>
+
+              <rect x="16" y="28" width="166" height="72" class="box" />
+              <text x="99" y="52" text-anchor="middle" class="t-title">Create / Unlock</text>
+              <text x="99" y="68" text-anchor="middle" class="t-sub">32-byte SecRandom key</text>
+              <text x="99" y="83" text-anchor="middle" class="t-mono">kSecUseDataProtectionKC</text>
+
+              <line x1="182" y1="64" x2="218" y2="64" class="edge-accent" marker-end="url(#as)" />
+
+              <rect x="220" y="28" width="170" height="72" class="box-guard" />
+              <text x="305" y="52" text-anchor="middle" class="t-title t-guard">LAContext Auth</text>
+              <text x="305" y="68" text-anchor="middle" class="t-sub">.userPresence (Touch ID</text>
+              <text x="305" y="83" text-anchor="middle" class="t-sub">or macOS credential)</text>
+
+              <line x1="390" y1="64" x2="426" y2="64" class="edge-accent" marker-end="url(#as)" />
+
+              <rect x="428" y="28" width="194" height="72" class="box-db" />
+              <text x="525" y="50" text-anchor="middle" class="t-title t-db">Unlocked Session</text>
+              <text x="525" y="66" text-anchor="middle" class="t-sub">Check PRAGMA cipher_version</text>
+              <text x="525" y="81" text-anchor="middle" class="t-mono">Fail closed on wrong key</text>
+
+              <line x1="622" y1="64" x2="660" y2="64" class="edge-danger" marker-end="url(#asd)" />
+
+              <rect x="662" y="20" width="202" height="88" class="box-danger" />
+              <text x="763" y="42" text-anchor="middle" class="t-title t-danger">Lock Teardown</text>
+              <text x="763" y="58" text-anchor="middle" class="t-sub">Triggers: ⌘L · Idle (5m) ·</text>
+              <text x="763" y="72" text-anchor="middle" class="t-sub">Sleep · Screen lock · Switch</text>
+              <text x="763" y="89" text-anchor="middle" class="t-mono t-danger">Flush → Close → Clear RAM</text>
+
+              <!-- Backup row -->
+              <rect x="16" y="132" width="400" height="74" class="box" />
+              <text x="32" y="154" class="t-title">Portable Export (.muhasabahbackup)</text>
+              <text x="32" y="172" class="t-sub">1. Flush drafts &amp; serialize writes → temp encrypted SQLCipher file</text>
+              <text x="32" y="188" class="t-sub">2. Reopen independently, verify integrity/FK/counts → atomic publish</text>
+
+              <rect x="436" y="132" width="428" height="74" class="box-guard" />
+              <text x="452" y="154" class="t-title t-guard">Restore (New Mac or Rollback-Safe Replace)</text>
+              <text x="452" y="172" class="t-sub">1. Read-only untrusted check (schema, types, counts) + preview</text>
+              <text x="452" y="188" class="t-sub">2. New staging vault + fresh random key → atomic active-vault pointer swap</text>
+            </svg>
+          </div>
+          <div class="callout warn">
+            <strong>Signing note:</strong> Ad-hoc builds fail Data Protection Keychain with <code>-34018 errSecMissingEntitlement</code>.
+            Always pass <code>DEVELOPMENT_TEAM=&lt;TEAM_ID&gt;</code> on the CLI (never hardcoded in <code>project.yml</code> or <code>.pbxproj</code>).
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Domain Rules & Schema -->
+      <section id="domain">
+        <div class="section-head">
+          <h3>5. Core Domain Rules &amp; SQLCipher Schema (v2)</h3>
+          <span class="section-tag">VaultSchema.swift · DomainLogic.swift · PlanningCalendar.swift</span>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h4 style="margin:0 0 10px;">Planning &amp; Progress Rules</h4>
+            <ul class="clean">
+              <li><strong>Calendar:</strong> Gregorian, fixed <code>Asia/Jakarta</code> (UTC+7), Monday week start, ISO 8601 week numbering. Civil dates stored as <code>YYYY-MM-DD</code>, instants as UTC.</li>
+              <li><strong>Goal hierarchy:</strong> Vision → Year → Quarter → Month → Week. Skipped levels allowed; cycles, self-links, and invalid child levels rejected in domain layer.</li>
+              <li><strong>Manual progress (default):</strong> 0–100% or current/target. Updating tasks never mutates a manual annual goal.</li>
+              <li><strong>Automatic progress:</strong> Equal-weight mean of direct unarchived child goals and direct uncanceled tasks (done=100, open=0). Empty automatic shows <em>No items</em> (0% rollup).</li>
+              <li><strong>Needs attention:</strong> Quiet label after 7 full planning days without a linked entry, task completion, or progress update in an active goal's subtree.</li>
+              <li><strong>Scheduling:</strong> Due date ≠ planned date. Timed blocks require same day, no overnight span, 15-min drag snap, overlap warning. Recurring series: daily, weekdays, selected weekdays.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h4 style="margin:0 0 10px;">Encrypted Tables (Schema v2)</h4>
+            <table>
+              <thead>
+                <tr><th>Table</th><th>Purpose</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">vault_metadata</td><td>Format ID (<code>arah-vault</code>), schema version, zone</td></tr>
+                <tr><td class="mono">goals</td><td>Hierarchy, period bounds, state, progress values</td></tr>
+                <tr><td class="mono">tasks</td><td>Due/planned day, time pair, state, recurrence ID</td></tr>
+                <tr><td class="mono">series</td><td>Recurrence pattern, weekday mask, skipped days</td></tr>
+                <tr><td class="mono">entries</td><td>Morning fields, freeform notes, weekly/yearly reviews</td></tr>
+                <tr><td class="mono">entry_goals</td><td>Many-to-many entry ↔ goal links (deduplicated)</td></tr>
+                <tr><td class="mono">entry_references</td><td>Journal entry ↔ Knowledge Base reference links</td></tr>
+                <tr><td class="mono">library_notes</td><td>Cross-year client GSAs, contracts, playbooks</td></tr>
+                <tr><td class="mono">library_note_goals</td><td>Many-to-many reference ↔ goal links</td></tr>
+                <tr><td class="mono">linked_files</td><td>Security-scoped bookmarks (file stays in place)</td></tr>
+                <tr><td class="mono">events</td><td>Append-only history with goal path snapshots</td></tr>
+                <tr><td class="mono">preferences</td><td>Reminders, idle lock minutes, export timestamp</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Siri Shortcuts -->
+      <section id="siri">
+        <div class="section-head">
+          <h3>6. Siri App Shortcuts Architecture (10 / 10)</h3>
+          <span class="section-tag">ArahShortcuts.swift · openAppWhenRun = true · Zero data leak</span>
+        </div>
+        <div class="card">
+          <div class="diagram-wrap">
+            <svg class="diagram" viewBox="0 0 880 120" role="img" aria-label="Siri shortcut routing diagram">
+              <defs>
+                <marker id="asiri" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+              <rect x="14" y="24" width="166" height="68" class="box" />
+              <text x="97" y="50" text-anchor="middle" class="t-title">Siri / Shortcuts</text>
+              <text x="97" y="66" text-anchor="middle" class="t-sub">Open-only phrase match</text>
+              <text x="97" y="80" text-anchor="middle" class="t-mono">No private text sent</text>
+
+              <line x1="180" y1="58" x2="214" y2="58" class="edge-accent" marker-end="url(#asiri)" />
+
+              <rect x="216" y="24" width="174" height="68" class="box-guard" />
+              <text x="303" y="50" text-anchor="middle" class="t-title t-guard">ShortcutRouter.shared</text>
+              <text x="303" y="66" text-anchor="middle" class="t-sub">Opens main window &amp;</text>
+              <text x="303" y="80" text-anchor="middle" class="t-sub">queues ArahRoute only</text>
+
+              <line x1="390" y1="58" x2="424" y2="58" class="edge-accent" marker-end="url(#asiri)" />
+
+              <rect x="426" y="24" width="194" height="68" class="box-danger" />
+              <text x="523" y="48" text-anchor="middle" class="t-title t-danger">Auth &amp; Draft Gate</text>
+              <text x="523" y="64" text-anchor="middle" class="t-sub">Locked? Holds route only</text>
+              <text x="523" y="79" text-anchor="middle" class="t-sub">Sheet open? Won't clobber</text>
+
+              <line x1="620" y1="58" x2="654" y2="58" class="edge-accent" marker-end="url(#asiri)" />
+
+              <rect x="656" y="24" width="210" height="68" class="box-db" />
+              <text x="761" y="48" text-anchor="middle" class="t-title t-db">Target View / Sheet</text>
+              <text x="761" y="64" text-anchor="middle" class="t-sub">Manual mic tap required</text>
+              <text x="761" y="79" text-anchor="middle" class="t-mono">finishShortcutRouting()</text>
+            </svg>
+          </div>
+
+          <div class="shortcut-list">
+            <div class="shortcut-item"><strong>1. AskArahIntent</strong><div class="phrase">"Ask Arah"</div><div class="dest">Opens Ask Arah panel</div></div>
+            <div class="shortcut-item"><strong>2. TodayPrioritiesIntent</strong><div class="phrase">"Show today's priorities in Arah"</div><div class="dest">Ask Arah → priorities preset</div></div>
+            <div class="shortcut-item"><strong>3. LastWeekDecisionsIntent</strong><div class="phrase">"Show last week's decisions in Arah"</div><div class="dest">Ask Arah → decisions preset</div></div>
+            <div class="shortcut-item"><strong>4. GoalProgressIntent</strong><div class="phrase">"Show my goals this year in Arah"</div><div class="dest">Ask Arah → annual goals preset</div></div>
+            <div class="shortcut-item"><strong>5. StartReflectionIntent</strong><div class="phrase">"Start my morning reflection in Arah"</div><div class="dest">Opens guided Voice Reflection</div></div>
+            <div class="shortcut-item"><strong>6. NewJournalIntent</strong><div class="phrase">"New journal entry in Arah"</div><div class="dest">Journal → New Note sheet</div></div>
+            <div class="shortcut-item"><strong>7. NewTaskIntent</strong><div class="phrase">"New task in Arah"</div><div class="dest">New Task sheet (today)</div></div>
+            <div class="shortcut-item"><strong>8. NewLibraryNoteIntent</strong><div class="phrase">"New reference in Arah"</div><div class="dest">Knowledge Base → New Reference</div></div>
+            <div class="shortcut-item"><strong>9. VoiceCaptureIntent</strong><div class="phrase">"Voice capture in Arah"</div><div class="dest">Unified Voice Capture sheet (manual mic)</div></div>
+            <div class="shortcut-item"><strong>10. WeeklyReviewIntent</strong><div class="phrase">"Open weekly review in Arah"</div><div class="dest">Review → current ISO week</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Interactive File Map -->
+      <section id="files">
+        <div class="section-head">
+          <h3>7. Interactive Repository File Map</h3>
+          <span class="section-tag">40 app files · 7 test files (64 tests)</span>
+        </div>
+        <div class="card">
+          <div class="search-row">
+            <input class="search-input" id="fileSearch" type="search" placeholder="Filter files by name, layer, or role (e.g. voice, cipher, shortcut)…" />
+          </div>
+          <div class="tabs" id="layerChips" style="margin-bottom: 10px;">
+            <button class="chip-btn active" data-layer="all" type="button">All</button>
+            <button class="chip-btn" data-layer="App" type="button">App (6)</button>
+            <button class="chip-btn" data-layer="Domain" type="button">Domain (5)</button>
+            <button class="chip-btn" data-layer="Persistence" type="button">Persistence (6)</button>
+            <button class="chip-btn" data-layer="Security" type="button">Security (3)</button>
+            <button class="chip-btn" data-layer="Services" type="button">Services (4)</button>
+            <button class="chip-btn" data-layer="UI" type="button">UI (16)</button>
+            <button class="chip-btn" data-layer="Tests" type="button">Tests (7)</button>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Layer</th><th>Path</th><th>Role</th></tr>
+            </thead>
+            <tbody id="fileTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 8. Build, Signing & Tests -->
+      <section id="build">
+        <div class="section-head">
+          <h3>8. Build, Signing &amp; Verification</h3>
+          <span class="section-tag">SQLCipher.swift 4.22.0 · Zero hardcoded DEVELOPMENT_TEAM</span>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h4 style="margin:0 0 8px;">Debug Test Suite (64 Tests)</h4>
+            <p class="mono" style="background:var(--surface-2);padding:10px;border-radius:8px;overflow-x:auto;border:1px solid var(--border);">
+              set -eo pipefail<br>
+              xcodebuild -project Arah.xcodeproj -scheme Arah \<br>
+              &nbsp;&nbsp;-configuration Debug -destination 'platform=macOS,arch=arm64' \<br>
+              &nbsp;&nbsp;-derivedDataPath .build/DerivedData \<br>
+              &nbsp;&nbsp;CODE_SIGNING_ALLOWED=NO test
+            </p>
+            <p style="font-size:12.5px;color:var(--muted);">
+              Always use <code>set -eo pipefail</code> when piping output so failed test runs never mask exit code 0.
+            </p>
+          </div>
+          <div class="card">
+            <h4 style="margin:0 0 8px;">Signed Release &amp; Safety Checks</h4>
+            <p class="mono" style="background:var(--surface-2);padding:10px;border-radius:8px;overflow-x:auto;border:1px solid var(--border);">
+              xcodebuild -project Arah.xcodeproj -scheme Arah \<br>
+              &nbsp;&nbsp;-configuration Release -destination 'platform=macOS,arch=arm64' \<br>
+              &nbsp;&nbsp;-derivedDataPath .build/DerivedData \<br>
+              &nbsp;&nbsp;-allowProvisioningUpdates DEVELOPMENT_TEAM=&lt;TEAM_ID&gt; build
+            </p>
+            <p style="font-size:12.5px;color:var(--muted);">
+              Verify <code>otool -L</code> prints zero <code>libsqlite3</code> and <code>Metadata.appintents/extract.actionsdata</code> lists all 10 shortcuts.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Theme toggle
+    const root = document.documentElement;
+    const themeBtn = document.getElementById("themeToggle");
+    const themeLabel = document.getElementById("themeLabel");
+    const modes = ["auto", "light", "dark"];
+    let modeIdx = 0;
+
+    themeBtn.addEventListener("click", () => {
+      modeIdx = (modeIdx + 1) % modes.length;
+      const mode = modes[modeIdx];
+      if (mode === "auto") {
+        root.removeAttribute("data-theme");
+        themeLabel.textContent = "Auto";
+      } else {
+        root.setAttribute("data-theme", mode);
+        themeLabel.textContent = mode === "dark" ? "Dark" : "Light";
+      }
+    });
+
+    // AI Flow Tabs
+    document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-tab");
+        document.querySelectorAll(".tab-btn[data-tab]").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(target)?.classList.add("active");
+      });
+    });
+
+    // Scroll spy for sidebar
+    const navLinks = Array.from(document.querySelectorAll("#toc a"));
+    const sections = navLinks.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        if (!visible.length) return;
+        const id = "#" + visible[0].target.id;
+        navLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === id));
+      },
+      { rootMargin: "-15% 0px -65% 0px", threshold: [0.05, 0.25, 0.6] }
+    );
+    sections.forEach((s) => observer.observe(s));
+
+    // File Map Data (exact repository files)
+    const FILES = [
+      ["App", "Arah/App/ArahApp.swift", "App entry, menu commands (⌘N, ⌘⇧N, ⌘K, ⌘⇧K, ⌘⇧M, ⌘L), MenuBarExtra, quit draft guard"],
+      ["App", "Arah/App/AppStore.swift", "Central @Observable @MainActor state owner, debounced saves, lock teardown, CRUD"],
+      ["App", "Arah/App/ArahShortcuts.swift", "10 Siri AppShortcutsProvider intents + ShortcutRouter auth/draft gate"],
+      ["App", "Arah/App/AskArahSession.swift", "Ask Arah controller, FoundationModels interpretQuery & summarize with citation validation"],
+      ["App", "Arah/App/VoiceCaptureSession.swift", "Unified Voice Capture session, optional model interpreter, EnglishCoach polish, DB commits"],
+      ["App", "Arah/App/VoiceReflection.swift", "Guided 3-prompt Morning Reflection session with baseline overwrite guard"],
+
+      ["Domain", "Arah/Domain/Models.swift", "Core structs: Goal, TaskItem, TaskSeries, Entry, LibraryNote, LinkedFile, EventRecord"],
+      ["Domain", "Arah/Domain/DomainLogic.swift", "Goal hierarchy cycle checks, progress rollup, 7-day attention, scheduling & recurrence"],
+      ["Domain", "Arah/Domain/PlanningCalendar.swift", "Gregorian Asia/Jakarta (WIB) calendar arithmetic, ISO weeks, LocalDay & DateRange"],
+      ["Domain", "Arah/Domain/AskArahEngine.swift", "AskParser, AskSymbolicProposal, AskInterpreterValidator & full-snapshot read-only engine"],
+      ["Domain", "Arah/Domain/VoiceCaptureParser.swift", "VoiceCaptureParser, VoiceCaptureValidator (anti-hallucination goal matching), WIB date/time"],
+
+      ["Persistence", "Arah/Persistence/VaultDatabase.swift", "Serialized Swift actor owning live SQLCipherConnection; atomic transactions + events"],
+      ["Persistence", "Arah/Persistence/SQLCipherConnection.swift", "Low-level SQLCipher 4 wrapper with bound parameters & cipher_version checks"],
+      ["Persistence", "Arah/Persistence/VaultSchema.swift", "Schema v1 → v2 migrations, partial unique indexes, FK constraints"],
+      ["Persistence", "Arah/Persistence/VaultManager.swift", "Versioned vault dirs, active-vault pointer, create/unlock/rollback orchestration"],
+      ["Persistence", "Arah/Persistence/BackupService.swift", "Portable passphrase-encrypted export/verify/restore into fresh staging vault"],
+      ["Persistence", "Arah/Persistence/Phase1ProbeRunner.swift", "Phase 1 disposable vault crypto/Keychain/bookmark verification probe"],
+
+      ["Security", "Arah/Security/KeychainStore.swift", "Data Protection Keychain generic password with .userPresence & LAContext"],
+      ["Security", "Arah/Security/SensitiveBytes.swift", "In-memory key buffer wrapper cleared on lock teardown"],
+      ["Security", "Arah/Security/SecurityScopedBookmarkService.swift", "App-scoped bookmark create/resolve/refresh/missing-relink handling"],
+
+      ["Services", "Arah/Services/VoiceSpeech.swift", "On-device SpeechTranscriber (macOS 26+) / SFSpeechRecognizer (14–15) + EnglishCoach"],
+      ["Services", "Arah/Services/LockLifecycleMonitor.swift", "Idle timeout, system sleep, screen lock & session switch triggers"],
+      ["Services", "Arah/Services/ReminderNotificationService.swift", "Local macOS morning & weekly review notifications (generic lock-screen text)"],
+      ["Services", "Arah/Services/LaunchAtLoginService.swift", "SMAppService.mainApp registration helper"],
+
+      ["UI", "Arah/UI/MainRootView.swift", "NavigationSplitView shell, toolbar actions (mic, Ask, Find, Create), auth-gated sheets"],
+      ["UI", "Arah/UI/DashboardView.swift", "Launch summary dashboard & Top 5 Urgent Tasks tile"],
+      ["UI", "Arah/UI/TodayView.swift", "Daily view: active goals, yesterday's completions, 3 morning fields, priorities, carryover"],
+      ["UI", "Arah/UI/WeekView.swift", "Mon–Sun grid, unscheduled list, drag/drop 15-min snap, current-time marker"],
+      ["UI", "Arah/UI/GoalsView.swift", "Expandable goal outline, progress history, children, tasks, linked files, timeline"],
+      ["UI", "Arah/UI/JournalView.swift", "Chronological entries, search, goal/type filters, Knowledge Base links"],
+      ["UI", "Arah/UI/LibraryView.swift", "Cross-year Knowledge Base (client GSAs, contracts, playbooks) linked to goals/entries"],
+      ["UI", "Arah/UI/ReviewView.swift", "Weekly & Yearly Review with Plan Next Week handoff"],
+      ["UI", "Arah/UI/AskArahView.swift", "Compact Q&A panel, aligned Mic/Ask buttons, scope summary, Filter editor, citations"],
+      ["UI", "Arah/UI/VoiceCaptureView.swift", "Unified Voice Capture sheet: manual mic, editable preview, destination switch, Save (⌘↩)"],
+      ["UI", "Arah/UI/VoiceReflectionView.swift", "Guided 3-prompt Morning Reflection modal with English polish"],
+      ["UI", "Arah/UI/EditorSheets.swift", "New/edit sheets for Goal, Task, Note, LibraryNote, QuickFind, Export/Restore Backup"],
+      ["UI", "Arah/UI/LockAndWelcomeView.swift", "First-launch Create Vault, Touch ID Unlock, Missing-Key & Restore entry"],
+      ["UI", "Arah/UI/SettingsView.swift", "Reminders, idle lock, Launch at Login, Export/Restore encrypted backup"],
+      ["UI", "Arah/UI/ArahMenuBarView.swift", "Menu bar popover: urgent tasks, Dashboard/Today/New Task/Voice Capture, Lock"],
+      ["UI", "Arah/UI/SharedComponents.swift", "Reusable status badges, linked-file rows, and shared native controls"],
+
+      ["Tests", "ArahTests/AskArahTests.swift", "16 tests — parser, filter canonical prompt, multi-week summaries, hybrid validator, Siri"],
+      ["Tests", "ArahTests/ReviewRegressionTests.swift", "12 tests — regression coverage for REVIEW.md & REVIEW_2.md fixes"],
+      ["Tests", "ArahTests/VoiceCaptureTests.swift", "11 tests — VoiceCapture parser, validator, fallback, lock teardown, DB commits, routes"],
+      ["Tests", "ArahTests/VoiceReflectionTests.swift", "8 tests — Morning Reflection baseline guard & transcript segments"],
+      ["Tests", "ArahTests/AcceptanceTests.swift", "6 tests — end-to-end GanoAi 2027, carryover, recurrence, bookmarks, export/restore"],
+      ["Tests", "ArahTests/DomainAndPersistenceTests.swift", "6 tests — goal hierarchy, rollup, attention boundary, Jakarta ISO week 53"],
+      ["Tests", "ArahTests/Phase1VerificationTests.swift", "5 tests — SQLCipher encryption, wrong key rejection, Keychain, bookmark roundtrip"]
+    ];
+
+    let activeLayer = "all";
+    const searchInput = document.getElementById("fileSearch");
+    const tbody = document.getElementById("fileTableBody");
+
+    function renderFiles() {
+      const q = searchInput.value.trim().toLowerCase();
+      const rows = FILES.filter(([layer, path, role]) => {
+        if (activeLayer !== "all" && layer !== activeLayer) return false;
+        if (!q) return true;
+        return layer.toLowerCase().includes(q) || path.toLowerCase().includes(q) || role.toLowerCase().includes(q);
+      });
+      tbody.innerHTML = rows.length
+        ? rows.map(([layer, path, role]) => `<tr><td><span class="pill pill-guard">${layer}</span></td><td class="mono">${path}</td><td>${role}</td></tr>`).join("")
+        : `<tr><td colspan="3" style="color:var(--muted);">No files match “${q.replace(/</g, "&lt;")}”.</td></tr>`;
+    }
+
+    searchInput.addEventListener("input", renderFiles);
+    document.querySelectorAll("#layerChips .chip-btn").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll("#layerChips .chip-btn").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        activeLayer = chip.getAttribute("data-layer");
+        renderFiles();
+      });
+    });
+    renderFiles();
+  </script>
+</body>
+</html>
