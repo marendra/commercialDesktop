@@ -3,6 +3,8 @@ import SwiftUI
 struct MainRootView: View {
     @Environment(AppStore.self) private var store
 
+    @Environment(\.openWindow) private var openWindow
+
     var body: some View {
         Group {
             if store.authState == .unlocked {
@@ -11,6 +13,7 @@ struct MainRootView: View {
                 LockAndWelcomeView()
             }
         }
+        .onAppear { ShortcutRouter.shared.attach(store, openWindow: openWindow) }
         // Restore stays reachable from both the locked welcome screen and unlocked Settings.
         .sheet(isPresented: Bindable(store).showRestoreBackupSheet) {
             RestoreBackupSheet()
@@ -86,7 +89,7 @@ struct MainRootView: View {
                 case .goals: GoalsView()
                 case .library: LibraryView()
                 case .journal: JournalView()
-                case .review: ReviewView()
+                case .review: ReviewView().id(store.weeklyRouteID)
                 case .settings: SettingsView()
                 }
             }
@@ -117,6 +120,20 @@ struct MainRootView: View {
             }
         }
         // Sensitive sheets are attached strictly inside the unlocked workspace so they disappear immediately on lock.
+        .sheet(item: Bindable(store).voice, onDismiss: {
+            if let task = store.pendingVoiceTask, store.authState == .unlocked {
+                store.pendingVoiceTask = nil
+                store.requestNewTask(title: task.title, plannedDay: task.day)
+            }
+        }) { capture in
+            VoiceReflectionView(capture: capture)
+                .environment(store)
+                .interactiveDismissDisabled()
+                .onDisappear {
+                    if store.voice === capture { store.dismissVoice() }
+                    else { capture.clear() }
+                }
+        }
         .sheet(isPresented: Bindable(store).showExportBackupSheet) {
             ExportBackupSheet()
                 .environment(store)

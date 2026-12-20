@@ -13,7 +13,7 @@
 
 ## 1. Design Principles & Non-Goals
 
-- **100% offline & local:** Zero accounts, servers, cloud sync, telemetry, ads, AI APIs, team roles, subscriptions, calendar integrations, or web views.
+- **Local processing** — Arah has no network entitlements. Voice transcription and optional English suggestions use local Apple models. Invoking Siri is optional and subject to system settings. Shortcuts route to screens without passing private text.
 - **Unicode-ready:** English UI with full Unicode support including Bahasa Indonesia.
 - **Fixed planning zone:** Gregorian calendar fixed to `Asia/Jakarta` (WIB, UTC+7), Monday week start, ISO 8601 week numbering. Civil dates stored as `YYYY-MM-DD`; instants stored as UTC ISO 8601.
 - **Fail-closed security:** Never silently falls back to plaintext SQLite or unprotected Keychain storage, and never modifies/recreates an unreadable existing vault.
@@ -40,6 +40,7 @@
 - `com.apple.security.files.user-selected.read-write`: `true`
 - `com.apple.security.files.bookmarks.app-scope`: `true`
 - `keychain-access-groups`: `$(AppIdentifierPrefix)com.marendra.arah`
+- Microphone and audio input entitlements support user-initiated recordings in the sandbox and hardened runtime. Usage descriptions live in Arah/Info.plist.
 - **Network entitlements:** None (omitted intentionally)
 
 ### Project Generation
@@ -63,6 +64,8 @@ flowchart TB
 ```
 
 ### `Arah/App/`
+- `ArahShortcuts.swift` — Four foreground App Intents and a main-window router. A pending destination waits for authentication and draft recovery.
+- `VoiceReflection.swift` — Tracks the three answers, recording state, re-recording, suggestions and approval. Checks session identity, day and existing draft snapshots before appending.
 - `ArahApp.swift` — App entry point, window sizing (`1150 × 760` default, `900 × 600` min), keyboard shortcuts and menus.
 - `AppStore.swift` — Central `@MainActor @Observable` state coordinator: auth state machine, session generation guard, immediate lock wipe, 400ms debounced draft autosave with monotonic revision tracking, CRUD dispatch, linked-file operations, backup/restore/rollback orchestration, and `urgentTasks` helper.
 
@@ -89,10 +92,12 @@ flowchart TB
 - `Phase1ProbeRunner.swift` — Disposable-vault verification suite (used by `Phase1VerificationTests`).
 
 ### `Arah/Services/`
+- `VoiceSpeech.swift` — English audio capture and on-device transcription through SpeechAnalyzer or local-only SFSpeechRecognizer. EnglishCoach uses Foundation Models on supported Macs.
 - `LockLifecycleMonitor.swift` — In-app `NSEvent.addLocalMonitorForEvents` idle timer (no global keyboard monitoring), plus `NSWorkspace.willSleepNotification`, `sessionDidResignActiveNotification`, `didWakeNotification`, `com.apple.screenIsLocked`, and `didBecomeActiveNotification`.
 - `ReminderNotificationService.swift` — Local `UNUserNotificationCenter` scheduler (default off, generic lock-screen text only, stable request IDs `arah.reminder.morning` and `arah.reminder.weekly`, permission asked only when enabled, routes to Today or Weekly Review after unlock).
 
 ### `Arah/UI/`
+- `VoiceReflectionView.swift` — Recording, English practice, editable review, field selection and optional task handoff.
 - `MainRootView.swift` — `NavigationSplitView` shell, sidebar, toolbar, global sheets & alerts, lock switching.
 - `LockAndWelcomeView.swift` — First launch, locked, unlocking, missing entitlement (`-34018`), missing key, corrupt vault, missing vault file, plus Restore from Backup and Roll Back buttons.
 - `DashboardView.swift` — Opening summary dashboard (`⌘0`), greeting, quick actions, 4 stat tiles, **Urgent Tasks (Top 5 Near Target)** tile, Active Goals snapshot, References preview, Today's Schedule.
@@ -107,6 +112,7 @@ flowchart TB
 - `SharedComponents.swift` — `SaveStatusBadge`, `StatusPill`, `GoalChipBar`, `LinkedFilesSection`.
 
 ### `ArahTests/`
+- `VoiceReflectionTests.swift` (8 tests) — Synthetic recorder events, authentication, routing, interruption, late callbacks, suggestions, approvals, conflicts, date rollover and failed saves.
 - `Phase1VerificationTests.swift` (5 tests)
 - `DomainAndPersistenceTests.swift` (6 tests)
 - `AcceptanceTests.swift` (6 tests)
@@ -190,7 +196,7 @@ All automated checks were executed on this Mac using the shared `Arah` scheme:
 
 - **Debug Unit, Integration & Acceptance Suite:**
   `xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO test`
-  - **Result:** **29/29 PASSED** (0 failures)
+  - **Result:** **37/37 PASSED** (0 failures)
   - Coverage includes: SQLCipher 4 runtime & encrypted header, wrong key/passphrase rejection, plain `/usr/bin/sqlite3` rejection, truncated & trigger-injected backup rejection, invalid bookmark handling, Keychain `-34018`/cancel error mapping, GanoAi 2027 vertical slice & timeline deduplication, progress weighting/cycles/7-day `Needs attention`, ISO W53 (`28 Dec 2026–3 Jan 2027`) + leap day + Jakarta midnight, overlap vs adjacent blocks, recurrence lazy generation/skip/`thisAndFuture`, blank morning draft skip + rapid edit flush, task reopen distinct count & event history, subtree move preservation, **Top 5 Urgent Tasks ranking**, and **schema `v1 → v2 → v3` migration + cross-year References + backup/restore**.
 - **Release Build:**
   `xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build`

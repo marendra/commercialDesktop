@@ -28,6 +28,10 @@
 	<string>Private local macOS application.</string>
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record an English reflection only when you press Record. Arah processes audio on this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your English reflection using on-device recognition. You review the text before saving.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

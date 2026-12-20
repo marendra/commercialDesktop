@@ -46,6 +46,28 @@ xcodebuild -project Arah.xcodeproj -scheme Arah -configuration Release \
 otool -L .build/DerivedData/Build/Products/Release/Arah.app/Contents/MacOS/Arah | grep -iE 'sqlite|sqlcipher'
 ```
 
+## Voice Reflection and Siri
+
+Open **Today → Morning Entry → Voice Reflection**, or choose **Voice Reflection** in the menu bar. Check the date in WIB. The Today screen uses the day you selected, while Siri and the menu bar open today.
+
+1. Press **Record** and allow microphone access. Speak in English. **Stop** lets you edit, and **Stop & Next** moves to the next question. You can also type or skip questions.
+2. Choose **Improve My English** to see a proposed rewrite alongside your answer. Check facts and names before choosing **Use Suggestion**. **Restore Original** undoes the accepted wording in the preview. Only the wording you approve is appended.
+3. Choose **Review** and check the existing text, additions and date. Uncheck any answer to skip it. Optionally choose one line to open as a task draft.
+4. Choose **Apply to Today** (or the displayed date). Arah appends the selected answers and keeps existing goal links. Confirm any task separately in the task editor. Check the save indicator and retry if needed.
+
+Audio is processed locally. Arah does not save recordings. Locking clears any unapproved preview. Microphone access starts only after you press Record. On macOS 26 and later, capture requires an installed English SpeechTranscriber model. On older systems Arah requires local speech recognition support and Speech Recognition permission. Typing remains available without speech. Writing suggestions require an available on-device Apple Intelligence model on macOS 26 or later.
+
+### Siri phrases
+
+Open the signed app once. Try these phrases in Siri or look for Arah in Shortcuts.
+
+- “Start my morning reflection in Arah” or “Morning reflection in Arah”
+- “New journal entry in Arah”
+- “Add a task in Arah”
+- “Open weekly review in Arah”
+
+The shortcuts open screens only. Unlock Arah normally if prompted. Finish any open editor before requesting another destination. Siri uses your system's processing settings. Arah passes no reflection content to the shortcuts.
+
 ## Journal and Knowledge Base
 
 Use **Create** to start a task, goal, journal entry or reference.

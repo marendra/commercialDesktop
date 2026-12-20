@@ -2,7 +2,7 @@
 
 ## Current Status: **Phases 1–4 Complete — All Automated Checks Passing**
 
-All code implemented, Swift 6 strict concurrency (`complete`) clean, **29/29 automated tests passing**, **Release build succeeded** with compiled `AppIcon.icns`, and Release binary verified to link zero `/usr/lib/libsqlite3.dylib`.
+All code implemented, Swift 6 strict concurrency (`complete`) clean, **37/37 automated tests passing**, **Release build succeeded** with compiled `AppIcon.icns`, and Release binary verified to link zero `/usr/lib/libsqlite3.dylib`.
 
 ---
 
@@ -67,6 +67,14 @@ All code implemented, Swift 6 strict concurrency (`complete`) clean, **29/29 aut
 - [x] Share reflection drafts and protect pending edits across lock, restore and quit.
 - [x] Test reference pinning, goal changes, v2 backup restore and v3 link round trips.
 - [ ] Open the main window repeatedly from the menu bar, confirm one window and verify Keep Editing, Save as Reference and navigation in both directions.
+
+## Voice capture and Siri
+
+- [x] Signed test suite, generated foreground actions and synthetic English transcription and correction.
+- [ ] Verify real microphone consent, denial, device changes, silence and recording offline on a signed Mac.
+- [ ] Try Siri with Arah closed, locked and unlocked. Check all four destinations and verify that recording requires pressing Record.
+- [ ] Confirm a reflection on the intended WIB date, review a task draft and check the saved entry after relaunch.
+- [ ] Verify the local-only fallback on a Mac running macOS 14 or 15.
 
 ## Remaining Manual Hardware Checks (Owner)
 - [ ] Run signed `Arah` (`⌘R` with your Apple Development team), create vault, add an annual goal + morning entry, lock (`⌘L`), unlock with Touch ID, confirm persistence

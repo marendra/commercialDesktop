@@ -77,6 +77,14 @@ struct ArahMenuBarView: View {
 
             Divider()
 
+            Button {
+                bringMainWindowFront()
+                store.routeShortcut(.reflection)
+            } label: {
+                Label("Voice Reflection", systemImage: "mic")
+            }
+            .controlSize(.small)
+
             // Nearest Active Goals
             VStack(alignment: .leading, spacing: 6) {
                 Text("Nearest Goals")

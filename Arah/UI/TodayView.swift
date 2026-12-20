@@ -292,6 +292,13 @@ struct TodayView: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button {
+                    store.presentVoice(day: day)
+                } label: {
+                    Label("Voice Reflection", systemImage: "mic")
+                }
+                .disabled(store.loadingSession)
+                .controlSize(.small)
+                Button {
                     store.requestNewNote()
                 } label: {
                     Label("New Journal Entry", systemImage: "square.and.pencil")

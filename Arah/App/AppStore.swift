@@ -97,6 +97,11 @@ final class AppStore {
     var authState: AuthState = .locked
     var activePointer: ActiveVaultPointer?
     var lockMessage: String?
+    var voice: VoiceReflection?
+    var pendingVoiceTask: (title: String, day: LocalDay)?
+    var pendingShortcut: ArahRoute?
+    var loadingSession = false
+    var weeklyRouteID = UUID()
     var pendingNotificationRoute: ReminderRoute?
     private var database: VaultDatabase?
     private var sessionKey: SensitiveBytes?
@@ -237,10 +242,13 @@ final class AppStore {
                 activePointer = result.pointer
                 database = result.database
                 sessionKey = result.rawKey
+                loadingSession = true
                 authState = .unlocked
                 lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
                 await reloadAllData()
+                guard authState == .unlocked else { return }
                 selectedSection = .dashboard
+                finishShortcutRouting()
             } catch let error as KeychainError {
                 handleAuthError(error, isFirstLaunch: true)
             } catch {
@@ -261,6 +269,7 @@ final class AppStore {
         activePointer = pointer
         self.database = database
         sessionKey = rawKey
+        loadingSession = true
         authState = .unlocked
         // Refresh planning date immediately before displaying Dashboard or routing notifications.
         refreshTodayIfCrossedMidnight()
@@ -290,6 +299,7 @@ final class AppStore {
         } else {
             selectedSection = .dashboard
         }
+        finishShortcutRouting()
     }
 
     func unlockVault() {
@@ -342,6 +352,10 @@ final class AppStore {
             return
         }
         isLockInProgress = true
+        dismissVoice()
+        pendingVoiceTask = nil
+        pendingShortcut = nil
+        loadingSession = false
         sessionGeneration += 1
 
         // 1. Capture private teardown snapshot synchronously before hiding UI.
