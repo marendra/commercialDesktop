@@ -2,6 +2,13 @@ import Foundation
 
 // MARK: - Supported Questions & Queries
 
+enum AskIntentGroup: String, CaseIterable, Identifiable, Sendable {
+    case plan = "Plan"
+    case reflect = "Reflect"
+    case find = "Find"
+    var id: String { rawValue }
+}
+
 enum AskIntent: String, CaseIterable, Identifiable, Sendable {
     case annualGoals = "annual_goals"
     case goalsNeedingAttention = "goals_needing_attention"
@@ -13,18 +20,40 @@ enum AskIntent: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    var group: AskIntentGroup {
+        switch self {
+        case .annualGoals, .goalsNeedingAttention, .prioritiesToday: return .plan
+        case .achievedYesterday, .decisionsLastWeek, .weekSummary: return .reflect
+        case .findReference: return .find
+        }
+    }
+
+    /// Short, period-neutral display label for filters and chips.
     var buttonTitle: String {
+        switch self {
+        case .annualGoals: return "Annual goals"
+        case .goalsNeedingAttention: return "Needs attention"
+        case .prioritiesToday: return "Priorities"
+        case .achievedYesterday: return "Achievements"
+        case .decisionsLastWeek: return "Decisions"
+        case .findReference: return "Find a reference"
+        case .weekSummary: return "Week summary"
+        }
+    }
+
+    var suggestionTitle: String {
         switch self {
         case .annualGoals: return "Goals this year"
         case .goalsNeedingAttention: return "Needs attention"
         case .prioritiesToday: return "Priorities today"
         case .achievedYesterday: return "Achieved yesterday"
         case .decisionsLastWeek: return "Decisions last week"
-        case .findReference: return "Find reference"
-        case .weekSummary: return "Summarize week"
+        case .findReference: return "Find a reference"
+        case .weekSummary: return "Summarize this week"
         }
     }
 
+    /// Generic phrasing with NO hardcoded client names.
     var sampleQuestion: String {
         switch self {
         case .annualGoals: return "What are my goals this year?"
@@ -32,7 +61,7 @@ enum AskIntent: String, CaseIterable, Identifiable, Sendable {
         case .prioritiesToday: return "What are my priorities today?"
         case .achievedYesterday: return "What did I achieve yesterday?"
         case .decisionsLastWeek: return "What decisions did I make last week?"
-        case .findReference: return "Find my Medco contract."
+        case .findReference: return ""
         case .weekSummary: return "Summarize my week."
         }
     }
@@ -53,6 +82,9 @@ enum AskIntent: String, CaseIterable, Identifiable, Sendable {
 struct AskQuery: Equatable, Sendable {
     var intent: AskIntent
     var period: DateRange?
+    /// Explicit flag so widened searches ("Search all years" / "Search all dates")
+    /// NEVER silently fall back to the default year or week.
+    var allDates: Bool = false
     var subject: String?
     var includeArchived: Bool = false
 
@@ -63,24 +95,31 @@ struct AskQuery: Equatable, Sendable {
     ) -> AskQuery {
         switch intent {
         case .annualGoals:
-            return AskQuery(intent: intent, period: calendar.yearRange(containing: today), subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: calendar.yearRange(containing: today), allDates: false, subject: nil, includeArchived: false)
         case .goalsNeedingAttention:
-            return AskQuery(intent: intent, period: nil, subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: nil, allDates: true, subject: nil, includeArchived: false)
         case .prioritiesToday:
-            return AskQuery(intent: intent, period: DateRange(start: today, end: today), subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: DateRange(start: today, end: today), allDates: false, subject: nil, includeArchived: false)
         case .achievedYesterday:
             let y = calendar.addingDays(-1, to: today)
-            return AskQuery(intent: intent, period: DateRange(start: y, end: y), subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: DateRange(start: y, end: y), allDates: false, subject: nil, includeArchived: false)
         case .decisionsLastWeek:
             let thisMonday = calendar.weekRange(containing: today).start
             let lastMonday = calendar.addingDays(-7, to: thisMonday)
-            return AskQuery(intent: intent, period: calendar.weekRange(containing: lastMonday), subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: calendar.weekRange(containing: lastMonday), allDates: false, subject: nil, includeArchived: false)
         case .findReference:
-            return AskQuery(intent: intent, period: nil, subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: nil, allDates: true, subject: nil, includeArchived: false)
         case .weekSummary:
-            return AskQuery(intent: intent, period: calendar.weekRange(containing: today), subject: nil, includeArchived: false)
+            return AskQuery(intent: intent, period: calendar.weekRange(containing: today), allDates: false, subject: nil, includeArchived: false)
         }
     }
+}
+
+struct AskWidenOption: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let systemImage: String
+    let query: AskQuery
 }
 
 // MARK: - Sources & Structured Answers
@@ -107,6 +146,7 @@ struct AskSourceItem: Identifiable, Hashable, Sendable {
     var id: String { target.stableID }
     let target: AskSourceTarget
     let badge: String
+    let isException: Bool
     let title: String
     let detail: String
     let day: LocalDay?
@@ -119,7 +159,18 @@ struct AskAnswerSection: Identifiable, Equatable, Sendable {
     let items: [AskSourceItem]
 }
 
+/// Single authoritative bundle ensuring excerpt text and allowed citation IDs
+/// ALWAYS originate from the exact same selected records.
+struct AskExcerptBundle: Equatable, Sendable {
+    let selectedItems: [AskSourceItem]
+    let totalCount: Int
+    let allowedIDs: Set<String>
+    let payload: String
+    let numberMap: [String: Int] // stableID -> 1-based citation index
+}
+
 struct AskAnswer: Equatable, Sendable {
+    let submittedQuestion: String
     let query: AskQuery
     let headline: String
     let periodLabel: String
@@ -127,7 +178,7 @@ struct AskAnswer: Equatable, Sendable {
     let caveat: String?
     let sections: [AskAnswerSection]
     let hasPendingDraftWarning: Bool
-    let canBroadenSearch: Bool
+    let widenOptions: [AskWidenOption]
 
     var allSources: [AskSourceItem] {
         var seen = Set<String>()
@@ -144,15 +195,26 @@ struct AskAnswer: Equatable, Sendable {
         allSources.count
     }
 
-    /// Concise excerpt bundle for optional on-device summarization.
-    /// Includes explicit stable source IDs so model output can be validated strictly.
-    func excerptPayloadForLocalSummary(maxItems: Int = 18) -> String {
-        let items = Array(allSources.prefix(maxItems))
-        guard !items.isEmpty else { return "" }
-        return items.map { item in
+    func excerptBundle(maxItems: Int = 18) -> AskExcerptBundle {
+        let all = allSources
+        let selected = Array(all.prefix(maxItems))
+        var allowed = Set<String>()
+        var numberMap: [String: Int] = [:]
+        var lines: [String] = []
+        lines.reserveCapacity(selected.count)
+        for (idx, item) in selected.enumerated() {
+            allowed.insert(item.id)
+            numberMap[item.id] = idx + 1
             let dayText = item.day.map { " [\($0.stringValue)]" } ?? ""
-            return "[\(item.id)] (\(item.badge))\(dayText) \(item.title) — \(item.detail)"
-        }.joined(separator: "\n")
+            lines.append("[\(item.id)] (\(item.badge))\(dayText) \(item.title) — \(item.detail)")
+        }
+        return AskExcerptBundle(
+            selectedItems: selected,
+            totalCount: all.count,
+            allowedIDs: allowed,
+            payload: lines.joined(separator: "\n"),
+            numberMap: numberMap
+        )
     }
 }
 
@@ -161,7 +223,7 @@ enum AskParseResult: Equatable, Sendable {
     case clarify(message: String, choices: [AskQuery])
 }
 
-// MARK: - Parser (Deterministic English + Follow-Ups)
+// MARK: - Parser (Whole-Word Matching, Singular & Plural, Follow-Ups)
 
 enum AskParser {
     static func parse(
@@ -173,17 +235,20 @@ enum AskParser {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .clarify(
-                message: "Pick a question below or ask about your goals, priorities, yesterday’s achievements, decisions, or Knowledge Base references.",
+                message: "Choose a question below, or ask about your goals, priorities, achievements, decisions, or references.",
                 choices: AskIntent.allCases.map { AskQuery.preset($0, today: today, calendar: calendar) }
             )
         }
 
         let lower = trimmed.lowercased()
-        let includeArchived = lower.contains("archived") || lower.contains("include archived")
+        let includeArchived = matchesWord(lower, anyOf: ["archived"])
 
         // Follow-up narrowing when an Ask panel query is already open (e.g. "Which of those relate to Medco?")
         if let ctx = currentContext,
-           (lower.hasPrefix("which of those") || lower.hasPrefix("only ") || lower.hasPrefix("filter ") || lower.hasPrefix("about ")) {
+           (matchesPhrase(lower, prefix: "which of those") ||
+            matchesPhrase(lower, prefix: "only ") ||
+            matchesPhrase(lower, prefix: "filter ") ||
+            matchesPhrase(lower, prefix: "about ")) {
             if let subject = extractSubject(from: trimmed) {
                 var narrowed = ctx
                 narrowed.subject = subject
@@ -194,64 +259,99 @@ enum AskParser {
         let periodOverride = extractPeriod(from: lower, today: today, calendar: calendar)
         let subject = extractSubject(from: trimmed)
 
-        // Intent classification
-        if lower.contains("need attention") || lower.contains("needs attention") || lower.contains("neglected") || lower.contains("inactive") || lower.contains("stale goal") {
+        // Whole-word intent matching (prevents substrings like "on" inside "decision")
+        if matchesPhrase(lower, contains: "need attention") ||
+            matchesPhrase(lower, contains: "needs attention") ||
+            matchesWord(lower, anyOf: ["neglected", "inactive"]) ||
+            matchesPhrase(lower, contains: "stale goal") {
             var q = AskQuery.preset(.goalsNeedingAttention, today: today, calendar: calendar)
             q.subject = subject
             q.includeArchived = includeArchived
             return .resolved(q)
         }
 
-        if lower.contains("decision") || lower.contains("decide") || lower.contains("decided") {
+        if matchesWord(lower, anyOf: ["decision", "decisions", "decide", "decided"]) {
             var q = AskQuery.preset(.decisionsLastWeek, today: today, calendar: calendar)
-            if let periodOverride { q.period = periodOverride }
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
             q.subject = subject
             return .resolved(q)
         }
 
-        if lower.contains("priorit") || lower.contains("what matters") || lower.contains("focus today") {
+        if matchesWord(lower, anyOf: ["priority", "priorities"]) ||
+            matchesPhrase(lower, contains: "what matters") ||
+            matchesPhrase(lower, contains: "focus today") {
             var q = AskQuery.preset(.prioritiesToday, today: today, calendar: calendar)
-            if let periodOverride { q.period = periodOverride }
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
             q.subject = subject
             return .resolved(q)
         }
 
-        if lower.contains("achiev") || lower.contains("accomplish") || lower.contains("did i finish") || lower.contains("done yesterday") || lower.contains("completed yesterday") {
+        if matchesWord(lower, anyOf: ["achieve", "achieved", "achievement", "achievements", "accomplish", "accomplished"]) ||
+            matchesPhrase(lower, contains: "did i finish") ||
+            matchesPhrase(lower, contains: "done yesterday") ||
+            matchesPhrase(lower, contains: "completed yesterday") {
             var q = AskQuery.preset(.achievedYesterday, today: today, calendar: calendar)
-            if let periodOverride { q.period = periodOverride }
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
             q.subject = subject
             return .resolved(q)
         }
 
-        if lower.contains("summarize") || lower.contains("summary") || lower.contains("my week") || lower.contains("this week") && !lower.contains("decision") {
+        if matchesWord(lower, anyOf: ["summarize", "summary"]) ||
+            matchesPhrase(lower, contains: "my week") ||
+            (matchesPhrase(lower, contains: "this week") && !matchesWord(lower, anyOf: ["goal", "goals"])) {
             var q = AskQuery.preset(.weekSummary, today: today, calendar: calendar)
-            if let periodOverride { q.period = periodOverride }
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
             q.subject = subject
             return .resolved(q)
         }
 
-        if lower.contains("find ") || lower.contains("locate ") || lower.contains("contract") || lower.contains("gsa") || lower.contains("pricing") || lower.contains("reference") || lower.contains("playbook") || lower.contains("knowledge base") || lower.contains("document") || lower.contains("file") {
+        if matchesWord(lower, anyOf: ["find", "locate", "contract", "contracts", "gsa", "pricing", "reference", "references", "playbook", "document", "documents", "file", "files"]) ||
+            matchesPhrase(lower, contains: "knowledge base") {
             var q = AskQuery.preset(.findReference, today: today, calendar: calendar)
-            q.subject = subject ?? cleanStandaloneSubject(trimmed)
+            let cleaned = subject ?? stripLeadingFindVerb(trimmed)
+            q.subject = cleaned
             return .resolved(q)
         }
 
-        if lower.contains("goal") && (lower.contains("year") || lower.contains("annual") || lower.contains("progress") || lower.contains("202")) {
+        if matchesWord(lower, anyOf: ["goal", "goals"]) {
             var q = AskQuery.preset(.annualGoals, today: today, calendar: calendar)
-            if let periodOverride { q.period = periodOverride }
+            if let periodOverride {
+                q.period = periodOverride.range
+                q.allDates = periodOverride.allDates
+            }
             q.subject = subject
             q.includeArchived = includeArchived
             return .resolved(q)
         }
 
-        // Ambiguous short phrase (e.g. "Medco" or "GanoAi") -> ask for clarification rather than guessing
+        // Ambiguous short phrase (e.g. a client name alone) -> ask for clarification, preserving subject & period
         let topic = cleanStandaloneSubject(trimmed) ?? trimmed
         var decisionsChoice = AskQuery.preset(.decisionsLastWeek, today: today, calendar: calendar)
         decisionsChoice.subject = topic
+        if let periodOverride {
+            decisionsChoice.period = periodOverride.range
+            decisionsChoice.allDates = periodOverride.allDates
+        }
         var refChoice = AskQuery.preset(.findReference, today: today, calendar: calendar)
         refChoice.subject = topic
         var weekChoice = AskQuery.preset(.weekSummary, today: today, calendar: calendar)
         weekChoice.subject = topic
+        if let periodOverride {
+            weekChoice.period = periodOverride.range
+            weekChoice.allDates = periodOverride.allDates
+        }
 
         return .clarify(
             message: "What would you like to know about “\(topic)”?",
@@ -259,41 +359,57 @@ enum AskParser {
         )
     }
 
-    private static func extractPeriod(from lower: String, today: LocalDay, calendar: PlanningCalendar) -> DateRange? {
-        if lower.contains("yesterday") {
+    private struct PeriodMatch {
+        let range: DateRange?
+        let allDates: Bool
+    }
+
+    private static func extractPeriod(from lower: String, today: LocalDay, calendar: PlanningCalendar) -> PeriodMatch? {
+        if matchesPhrase(lower, contains: "all years") || matchesPhrase(lower, contains: "all dates") || matchesPhrase(lower, contains: "ever") {
+            return PeriodMatch(range: nil, allDates: true)
+        }
+        if matchesWord(lower, anyOf: ["yesterday"]) {
             let y = calendar.addingDays(-1, to: today)
-            return DateRange(start: y, end: y)
+            return PeriodMatch(range: DateRange(start: y, end: y), allDates: false)
         }
-        if lower.contains("today") {
-            return DateRange(start: today, end: today)
+        if matchesWord(lower, anyOf: ["today"]) {
+            return PeriodMatch(range: DateRange(start: today, end: today), allDates: false)
         }
-        if lower.contains("last week") || lower.contains("previous week") {
+        if matchesPhrase(lower, contains: "last week") || matchesPhrase(lower, contains: "previous week") {
             let thisMonday = calendar.weekRange(containing: today).start
             let lastMonday = calendar.addingDays(-7, to: thisMonday)
-            return calendar.weekRange(containing: lastMonday)
+            return PeriodMatch(range: calendar.weekRange(containing: lastMonday), allDates: false)
         }
-        if lower.contains("this week") {
-            return calendar.weekRange(containing: today)
+        if matchesPhrase(lower, contains: "this week") {
+            return PeriodMatch(range: calendar.weekRange(containing: today), allDates: false)
         }
-        if lower.contains("last year") {
-            let d = LocalDay(year: today.year - 1, month: 1, day: 1)
-            return calendar.yearRange(containing: d)
+        if matchesPhrase(lower, contains: "last year") {
+            return PeriodMatch(range: calendar.yearRange(containing: LocalDay(year: today.year - 1, month: 1, day: 1)), allDates: false)
         }
-        if lower.contains("this year") {
-            return calendar.yearRange(containing: today)
+        if matchesPhrase(lower, contains: "this year") {
+            return PeriodMatch(range: calendar.yearRange(containing: today), allDates: false)
         }
-        if let yearMatch = lower.range(of: #"\b(20\d{2})\b"#, options: .regularExpression),
-           let year = Int(lower[yearMatch]) {
-            return calendar.yearRange(containing: LocalDay(year: year, month: 1, day: 1))
+        if let regex = try? NSRegularExpression(pattern: #"\b(20\d{2})\b"#),
+           let match = regex.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)),
+           let r = Range(match.range(at: 1), in: lower),
+           let year = Int(lower[r]) {
+            return PeriodMatch(range: calendar.yearRange(containing: LocalDay(year: year, month: 1, day: 1)), allDates: false)
         }
         return nil
     }
 
     private static func extractSubject(from text: String) -> String? {
+        // Every keyword MUST be enclosed in word boundaries `\b...\b`!
         let patterns = [
-            #"(?i)(?:about|regarding|relate to|related to|for|on)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:last week|this week|yesterday|today|this year|last year|in 20\d{2}))?[\?\.\!]*$"#,
-            #"(?i)(?:find|locate|search for|open)\s+(?:my\s+|the\s+)?(.+?)[\?\.\!]*$"#,
-            #"(?i)(?:only|filter)\s+(.+?)[\?\.\!]*$"#
+            #"(?i)\b(?:about|regarding|relate to|related to|relates to|for|on)\s+(?:the\s+|my\s+)?(.+?)(?:\s+(?:last week|previous week|this week|yesterday|today|this year|last year|in 20\d{2}|all years|all dates))?[\?\.\!]*$"#,
+            #"(?i)\b(?:find|locate|search for)\s+(?:my\s+|the\s+)?(.+?)[\?\.\!]*$"#,
+            #"(?i)\b(?:only|filter)\s+(?:by\s+|to\s+)?(.+?)[\?\.\!]*$"#
+        ]
+        let stopwords: Set<String> = [
+            "me", "my", "this", "that", "these", "those", "them", "it",
+            "today", "yesterday", "week", "year", "archived", "attention",
+            "goals", "goal", "priorities", "priority", "decisions", "decision",
+            "reference", "references", "a reference", "work", "all"
         ]
         for pattern in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern),
@@ -302,8 +418,8 @@ enum AskParser {
                let range = Range(match.range(at: 1), in: text) {
                 let candidate = text[range]
                     .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
-                let stopwords: Set<String> = ["me", "my", "this", "that", "today", "yesterday", "week", "year", "archived", "attention", "goals", "goal", "priorities", "priority", "decisions", "decision", "those", "them"]
-                if !candidate.isEmpty && !stopwords.contains(candidate.lowercased()) {
+                let lower = candidate.lowercased()
+                if !candidate.isEmpty && !stopwords.contains(lower) {
                     return candidate
                 }
             }
@@ -311,10 +427,34 @@ enum AskParser {
         return nil
     }
 
-    private static func cleanStandaloneSubject(_ text: String) -> String? {
+    private static func stripLeadingFindVerb(_ text: String) -> String? {
         let stripped = text
+            .replacingOccurrences(of: #"(?i)^(find|locate|search for)\s+(my\s+|the\s+)?"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        let generic: Set<String> = ["", "a reference", "reference", "references", "contract", "contracts", "file", "files", "document", "documents"]
+        return generic.contains(stripped.lowercased()) ? nil : stripped
+    }
+
+    private static func cleanStandaloneSubject(_ text: String) -> String? {
+        let stripped = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         return stripped.isEmpty ? nil : stripped
+    }
+
+    private static func matchesWord(_ lower: String, anyOf words: [String]) -> Bool {
+        for word in words {
+            if lower.range(of: "\\b\(NSRegularExpression.escapedPattern(for: word))\\b", options: .regularExpression) != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func matchesPhrase(_ lower: String, contains phrase: String) -> Bool {
+        lower.range(of: "\\b\(NSRegularExpression.escapedPattern(for: phrase))\\b", options: .regularExpression) != nil
+    }
+
+    private static func matchesPhrase(_ lower: String, prefix: String) -> Bool {
+        lower.hasPrefix(prefix)
     }
 }
 
@@ -338,44 +478,39 @@ enum AskArahEngine {
 
     static func answer(
         query: AskQuery,
+        submittedQuestion: String? = nil,
         input: SnapshotInput,
         calendar: PlanningCalendar = .shared
     ) -> AskAnswer {
+        let displayQuestion = (submittedQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? query.intent.buttonTitle
+
         switch query.intent {
         case .annualGoals:
-            return answerAnnualGoals(query: query, input: input, calendar: calendar)
+            return answerAnnualGoals(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         case .goalsNeedingAttention:
-            return answerGoalsNeedingAttention(query: query, input: input, calendar: calendar)
+            return answerGoalsNeedingAttention(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         case .prioritiesToday:
-            return answerPrioritiesToday(query: query, input: input, calendar: calendar)
+            return answerPriorities(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         case .achievedYesterday:
-            return answerAchievedYesterday(query: query, input: input, calendar: calendar)
+            return answerAchieved(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         case .decisionsLastWeek:
-            return answerDecisions(query: query, input: input, calendar: calendar)
+            return answerDecisions(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         case .findReference:
-            return answerFindReference(query: query, input: input)
+            return answerFindReference(query: query, submittedQuestion: displayQuestion, input: input)
         case .weekSummary:
-            return answerWeekSummary(query: query, input: input, calendar: calendar)
+            return answerPeriodSummary(query: query, submittedQuestion: displayQuestion, input: input, calendar: calendar)
         }
     }
 
-    static func broaden(_ query: AskQuery, today: LocalDay, calendar: PlanningCalendar = .shared) -> AskQuery {
-        var wider = query
-        if wider.period != nil {
-            wider.period = nil
-        } else if wider.subject != nil {
-            wider.subject = nil
-        }
-        return wider
-    }
-
-    // 1. Annual Goals
-    private static func answerAnnualGoals(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
-        let range = query.period ?? calendar.yearRange(containing: input.today)
+    // 1. Annual Goals (honors allDates = true!)
+    private static func answerAnnualGoals(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+        let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? calendar.yearRange(containing: input.today))
         let matching = input.goals.filter { goal in
             guard goal.level == .year else { return false }
             if !query.includeArchived && goal.isArchived { return false }
-            if let gRange = goal.dateRange, !gRange.overlaps(range) { return false }
+            if let range = effectiveRange, let gRange = goal.dateRange, !gRange.overlaps(range) { return false }
             return matchesSubject(query.subject, texts: [goal.title, goal.purpose, goal.successCriterion])
         }
         .sorted { ($0.periodStart ?? input.today, $0.title) < ($1.periodStart ?? input.today, $1.title) }
@@ -385,34 +520,48 @@ enum AskArahEngine {
             let archivedLabel = goal.isArchived ? " · Archived" : ""
             return AskSourceItem(
                 target: .goal(goal.id),
-                badge: goal.state.displayName,
+                badge: goal.isArchived ? "Archived" : goal.state.displayName,
+                isException: goal.state == .paused || snap?.needsAttention == true,
                 title: goal.title,
                 detail: "\(goal.periodLabel) · \(snap?.displayText ?? "0%")\(archivedLabel)",
                 day: goal.periodStart
             )
         }
 
-        let summary: String
-        if items.isEmpty {
-            summary = "I couldn’t find any annual goals matching this period."
-        } else {
-            summary = "Found \(items.count) annual goal\(items.count == 1 ? "" : "s") for \(periodDisplay(range, calendar: calendar))."
+        let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All years"
+        let summary = items.isEmpty
+            ? noMatchSummary(kind: "annual goals", subject: query.subject, periodText: periodText)
+            : "\(items.count) annual goal\(items.count == 1 ? "" : "s") found"
+
+        var widen: [AskWidenOption] = []
+        if !query.includeArchived {
+            var q = query; q.includeArchived = true
+            widen.append(AskWidenOption(id: "include-archived", label: "Include archived", systemImage: "archivebox", query: q))
+        }
+        if effectiveRange != nil {
+            var q = query; q.period = nil; q.allDates = true
+            widen.append(AskWidenOption(id: "all-years", label: "Search all years", systemImage: "calendar", query: q))
+        }
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
         }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
-            headline: "Annual Goals",
-            periodLabel: periodDisplay(range, calendar: calendar),
+            headline: effectiveRange == nil ? "Annual Goals (All Years)" : "Annual Goals",
+            periodLabel: periodText,
             summary: summary,
-            caveat: query.includeArchived ? "Includes archived goals." : "Archived goals are hidden. Turn on Include archived to see them.",
-            sections: items.isEmpty ? [] : [AskAnswerSection(id: "annual", title: "Goals (\(items.count))", note: nil, items: items)],
+            caveat: query.includeArchived ? "Includes archived goals." : "Archived goals are hidden unless enabled.",
+            sections: items.isEmpty ? [] : [AskAnswerSection(id: "annual", title: "Goals", note: nil, items: items)],
             hasPendingDraftWarning: false,
-            canBroadenSearch: items.isEmpty && (query.period != nil || query.subject != nil)
+            widenOptions: items.isEmpty ? widen : []
         )
     }
 
-    // 2. Goals Needing Attention (Existing 7-day inactivity rule)
-    private static func answerGoalsNeedingAttention(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+    // 2. Goals Needing Attention (7-day inactivity rule)
+    private static func answerGoalsNeedingAttention(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
         let attentionGoals = input.goals.filter { goal in
             guard input.progressSnapshots[goal.id]?.needsAttention == true else { return false }
             return matchesSubject(query.subject, texts: [goal.title, goal.purpose])
@@ -425,6 +574,7 @@ enum AskArahEngine {
             return AskSourceItem(
                 target: .goal(goal.id),
                 badge: "Needs attention",
+                isException: true,
                 title: goal.title,
                 detail: "\(goal.level.displayName) · Last activity \(lastDay.stringValue) (\(days) days ago)",
                 day: lastDay
@@ -432,29 +582,44 @@ enum AskArahEngine {
         }
 
         let summary = items.isEmpty
-            ? "No active goals have gone 7 or more full planning days without activity."
-            : "\(items.count) active goal\(items.count == 1 ? "" : "s") met the 7-day inactivity rule."
+            ? noMatchSummary(kind: "inactive goals", subject: query.subject, periodText: "7+ days without activity")
+            : "\(items.count) active goal\(items.count == 1 ? "" : "s") met the 7-day inactivity rule"
+
+        var widen: [AskWidenOption] = []
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
+        }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
             headline: "Goals Needing Attention",
             periodLabel: "As of \(input.today.stringValue) · WIB",
             summary: summary,
             caveat: "Inactivity alone does not mean a goal is behind schedule. It checks linked entries, task completions, and progress updates in the goal’s subtree.",
-            sections: items.isEmpty ? [] : [AskAnswerSection(id: "attention", title: "Inactive Goals (\(items.count))", note: nil, items: items)],
+            sections: items.isEmpty ? [] : [AskAnswerSection(id: "attention", title: "Inactive Goals", note: nil, items: items)],
             hasPendingDraftWarning: input.hasPendingMorningDrafts || input.hasPendingJournalDrafts,
-            canBroadenSearch: items.isEmpty && query.subject != nil
+            widenOptions: items.isEmpty ? widen : []
         )
     }
 
-    // 3. Priorities Today (Separate from Overdue!)
-    private static func answerPrioritiesToday(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
-        let day = query.period?.start ?? input.today
+    // 3. Priorities (Honors full DateRange — e.g. Wednesday inside "this week"!)
+    private static func answerPriorities(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+        let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? DateRange(start: input.today, end: input.today))
         let openPriorities = input.tasks.filter { task in
-            task.state == .open && !task.isSkipped && task.plannedDay == day && task.isPriority &&
-            matchesSubject(query.subject, texts: [task.title, task.details])
+            guard task.state == .open && !task.isSkipped && task.isPriority else { return false }
+            if let range = effectiveRange {
+                guard let planned = task.plannedDay, range.contains(planned) else { return false }
+            }
+            return matchesSubject(query.subject, texts: [task.title, task.details])
         }
-        .sorted { ($0.startMinutes ?? 9999) < ($1.startMinutes ?? 9999) }
+        .sorted {
+            let d1 = $0.plannedDay ?? LocalDay(year: 9999, month: 12, day: 31)
+            let d2 = $1.plannedDay ?? LocalDay(year: 9999, month: 12, day: 31)
+            if d1 != d2 { return d1 < d2 }
+            return ($0.startMinutes ?? 9999) < ($1.startMinutes ?? 9999)
+        }
 
         let overdue = input.tasks.filter { task in
             SchedulingLogic.isOverdue(task, today: input.today) &&
@@ -463,80 +628,108 @@ enum AskArahEngine {
         }
         .sorted { ($0.dueDay ?? input.today) < ($1.dueDay ?? input.today) }
 
+        let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
+        let isSingleToday = effectiveRange.map { $0.start == input.today && $0.end == input.today } ?? false
+        let sectionTitle = isSingleToday ? "Today’s Open Priorities" : "Open Priorities"
+
         var sections: [AskAnswerSection] = []
         if !openPriorities.isEmpty {
             sections.append(AskAnswerSection(
                 id: "priorities",
-                title: "Today’s Open Priorities (\(openPriorities.count))",
+                title: sectionTitle,
                 note: nil,
-                items: openPriorities.map { taskItem($0, today: input.today, calendar: calendar) }
+                items: openPriorities.map { taskItem($0, today: input.today) }
             ))
         }
         if !overdue.isEmpty {
             sections.append(AskAnswerSection(
                 id: "overdue",
-                title: "Overdue Tasks (\(overdue.count))",
-                note: "Shown separately so deadline urgency stays distinct from today’s chosen priorities.",
-                items: overdue.map { taskItem($0, today: input.today, calendar: calendar) }
+                title: "Overdue Tasks",
+                note: "Shown separately so deadline urgency stays distinct from chosen priorities.",
+                items: overdue.map { taskItem($0, today: input.today) }
             ))
         }
 
         let summary: String
         if openPriorities.isEmpty && overdue.isEmpty {
-            summary = "No open priorities or overdue tasks found for \(day.stringValue)."
+            summary = noMatchSummary(kind: "open priorities or overdue tasks", subject: query.subject, periodText: periodText)
         } else {
-            summary = "\(openPriorities.count) open priorit\(openPriorities.count == 1 ? "y" : "ies") for \(day.stringValue), plus \(overdue.count) separate overdue task\(overdue.count == 1 ? "" : "s")."
+            summary = "\(openPriorities.count) open priorit\(openPriorities.count == 1 ? "y" : "ies") · \(overdue.count) separate overdue task\(overdue.count == 1 ? "" : "s")"
+        }
+
+        var widen: [AskWidenOption] = []
+        if let range = effectiveRange, range.start == range.end {
+            var q = query; q.period = calendar.weekRange(containing: range.start); q.allDates = false
+            widen.append(AskWidenOption(id: "full-week", label: "Show full week", systemImage: "calendar", query: q))
+        }
+        if effectiveRange != nil {
+            var q = query; q.period = nil; q.allDates = true
+            widen.append(AskWidenOption(id: "all-dates", label: "Search all dates", systemImage: "calendar.badge.clock", query: q))
+        }
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
         }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
-            headline: "Priorities Today",
-            periodLabel: "\(day.stringValue) · WIB",
+            headline: isSingleToday ? "Priorities Today" : "Priorities",
+            periodLabel: periodText,
             summary: summary,
             caveat: nil,
             sections: sections,
             hasPendingDraftWarning: input.hasPendingMorningDrafts,
-            canBroadenSearch: sections.isEmpty && query.subject != nil
+            widenOptions: sections.isEmpty ? widen : []
         )
     }
 
-    // 4. Achieved Yesterday (Morning reflection shown SEPARATELY to prevent double-counting!)
-    private static func answerAchievedYesterday(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
-        let range = query.period ?? {
+    // 4. Achievements (Morning "Yesterday" reflection kept separate!)
+    private static func answerAchieved(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+        let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? {
             let y = calendar.addingDays(-1, to: input.today)
             return DateRange(start: y, end: y)
-        }()
-        let reflectionDay = calendar.addingDays(1, to: range.end)
+        }())
 
         let completedTasks = input.tasks.filter { task in
-            task.state == .done && !task.isSkipped &&
-            task.completedAt.map { range.contains(calendar.localDay(from: $0)) } == true &&
-            matchesSubject(query.subject, texts: [task.title, task.details])
+            guard task.state == .done && !task.isSkipped else { return false }
+            if let range = effectiveRange {
+                guard task.completedAt.map({ range.contains(calendar.localDay(from: $0)) }) == true else { return false }
+            }
+            return matchesSubject(query.subject, texts: [task.title, task.details])
         }
-        .sorted { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
+        .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
 
         let achievements = input.entries.filter { entry in
-            entry.type == .achievement && range.contains(entry.localDay) &&
-            matchesSubject(query.subject, texts: [entry.body])
+            guard entry.type == .achievement else { return false }
+            if let range = effectiveRange, !range.contains(entry.localDay) { return false }
+            return matchesSubject(query.subject, texts: [entry.body])
         }
 
-        let morningYesterday = input.entries.filter { entry in
-            entry.type == .morningAchieved && entry.localDay == reflectionDay &&
-            !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            matchesSubject(query.subject, texts: [entry.body])
+        let morningYesterday: [Entry]
+        if let range = effectiveRange {
+            let reflectionDay = calendar.addingDays(1, to: range.end)
+            morningYesterday = input.entries.filter { entry in
+                entry.type == .morningAchieved && entry.localDay == reflectionDay &&
+                !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                matchesSubject(query.subject, texts: [entry.body])
+            }
+        } else {
+            morningYesterday = []
         }
 
         var sections: [AskAnswerSection] = []
         if !completedTasks.isEmpty {
             sections.append(AskAnswerSection(
                 id: "done-tasks",
-                title: "Completed Tasks (\(completedTasks.count))",
+                title: "Completed Tasks",
                 note: nil,
                 items: completedTasks.map { task in
                     let doneDay = task.completedAt.map { calendar.localDay(from: $0) }
                     return AskSourceItem(
                         target: .task(task.id),
                         badge: "Done",
+                        isException: false,
                         title: task.title,
                         detail: task.completedAt.map { "Completed \(calendar.formatInstantShort($0))" } ?? "Completed",
                         day: doneDay
@@ -547,52 +740,65 @@ enum AskArahEngine {
         if !achievements.isEmpty {
             sections.append(AskAnswerSection(
                 id: "achievement-entries",
-                title: "Achievement Entries (\(achievements.count))",
+                title: "Achievement Entries",
                 note: nil,
                 items: achievements.map { entryItem($0) }
             ))
         }
         if !morningYesterday.isEmpty {
+            let rDay = morningYesterday.first?.localDay.stringValue ?? ""
             sections.append(AskAnswerSection(
                 id: "morning-yesterday",
-                title: "Morning “Yesterday” Reflection (\(reflectionDay.stringValue))",
-                note: "Shown separately to avoid double-counting the completed tasks listed above.",
+                title: "Morning “Yesterday” Reflection (\(rDay))",
+                note: "Shown separately to avoid double-counting the completed tasks above.",
                 items: morningYesterday.map { entryItem($0) }
             ))
         }
 
-        let summary: String
-        if sections.isEmpty {
-            summary = "I couldn’t find completed tasks or achievement notes for \(periodDisplay(range, calendar: calendar))."
-        } else {
-            summary = "\(completedTasks.count) completed task\(completedTasks.count == 1 ? "" : "s") and \(achievements.count) achievement note\(achievements.count == 1 ? "" : "s") on \(periodDisplay(range, calendar: calendar))."
+        let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
+        let summary = sections.isEmpty
+            ? noMatchSummary(kind: "completed tasks or achievement notes", subject: query.subject, periodText: periodText)
+            : "\(completedTasks.count) completed task\(completedTasks.count == 1 ? "" : "s") · \(achievements.count) achievement note\(achievements.count == 1 ? "" : "s")"
+
+        var widen: [AskWidenOption] = []
+        if let range = effectiveRange, range.start == range.end {
+            var q = query; q.period = calendar.weekRange(containing: range.start); q.allDates = false
+            widen.append(AskWidenOption(id: "full-week", label: "Show full week", systemImage: "calendar", query: q))
+        }
+        if effectiveRange != nil {
+            var q = query; q.period = nil; q.allDates = true
+            widen.append(AskWidenOption(id: "all-dates", label: "Search all dates", systemImage: "calendar.badge.clock", query: q))
+        }
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
         }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
-            headline: "Achieved Yesterday",
-            periodLabel: periodDisplay(range, calendar: calendar),
+            headline: "Achievements",
+            periodLabel: periodText,
             summary: summary,
             caveat: nil,
             sections: sections,
             hasPendingDraftWarning: input.hasPendingMorningDrafts || input.hasPendingJournalDrafts,
-            canBroadenSearch: sections.isEmpty && (query.period != nil || query.subject != nil)
+            widenOptions: sections.isEmpty ? widen : []
         )
     }
 
-    // 5. Decisions (Full-set count — NEVER truncated like Quick Find!)
-    private static func answerDecisions(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
-        let range = query.period
+    // 5. Decisions (Full-set exact count, deduplicated references & goals)
+    private static func answerDecisions(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+        let effectiveRange: DateRange? = query.allDates ? nil : query.period
         let matching = input.entries.filter { entry in
             guard entry.type == .decision else { return false }
-            if let range, !range.contains(entry.localDay) { return false }
+            if let range = effectiveRange, !range.contains(entry.localDay) { return false }
             return matchesEntry(entry, subject: query.subject, input: input)
         }
         .sorted { ($0.localDay, $0.updatedAt) > ($1.localDay, $1.updatedAt) }
 
         let items = matching.map { entryItem($0) }
 
-        // Gather related Knowledge Base references & linked goals (deduplicated)
         var relatedRefs: [AskSourceItem] = []
         var seenRef = Set<UUID>()
         var relatedGoals: [AskSourceItem] = []
@@ -605,8 +811,9 @@ enum AskArahEngine {
                         relatedRefs.append(AskSourceItem(
                             target: .libraryNote(note.id),
                             badge: note.category,
+                            isException: false,
                             title: note.title,
-                            detail: "Related Knowledge Base reference",
+                            detail: "Related reference",
                             day: nil
                         ))
                     }
@@ -617,6 +824,7 @@ enum AskArahEngine {
                     relatedGoals.append(AskSourceItem(
                         target: .goal(goal.id),
                         badge: goal.level.displayName,
+                        isException: false,
                         title: goal.title,
                         detail: "\(goal.periodLabel) · \(input.progressSnapshots[gid]?.displayText ?? "0%")",
                         day: goal.periodStart
@@ -627,37 +835,43 @@ enum AskArahEngine {
 
         var sections: [AskAnswerSection] = []
         if !items.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "decisions",
-                title: "Decisions (\(items.count))",
-                note: nil,
-                items: items
-            ))
+            sections.append(AskAnswerSection(id: "decisions", title: "Decisions", note: nil, items: items))
         }
         if !relatedRefs.isEmpty {
             sections.append(AskAnswerSection(
                 id: "related-refs",
-                title: "Related Knowledge Base References (\(relatedRefs.count))",
-                note: "Linked references provide context only and do not imply approval.",
+                title: "Related References",
+                note: "References provide context only and do not imply approval.",
                 items: relatedRefs
             ))
         }
         if !relatedGoals.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "linked-goals",
-                title: "Linked Goals (\(relatedGoals.count))",
-                note: nil,
-                items: relatedGoals
-            ))
+            sections.append(AskAnswerSection(id: "linked-goals", title: "Linked Goals", note: nil, items: relatedGoals))
         }
 
-        let periodText = range.map { periodDisplay($0, calendar: calendar) } ?? "All dates · WIB"
-        let subjectText = query.subject.map { " matching “\($0)”" } ?? ""
+        let periodText = effectiveRange.map { periodDisplay($0, calendar: calendar) } ?? "All dates"
         let summary = items.isEmpty
-            ? "I couldn’t find a saved decision for that period\(subjectText)."
-            : "You recorded \(items.count) decision\(items.count == 1 ? "" : "s")\(subjectText)."
+            ? noMatchSummary(kind: "saved decisions", subject: query.subject, periodText: periodText)
+            : "\(items.count) decision\(items.count == 1 ? "" : "s") recorded"
+
+        var widen: [AskWidenOption] = []
+        if let range = effectiveRange {
+            let prevStart = calendar.addingDays(-7, to: range.start)
+            let prevRange = calendar.weekRange(containing: prevStart)
+            if prevRange != range {
+                var q = query; q.period = prevRange; q.allDates = false
+                widen.append(AskWidenOption(id: "prev-week", label: "Show previous week", systemImage: "chevron.left", query: q))
+            }
+            var allQ = query; allQ.period = nil; allQ.allDates = true
+            widen.append(AskWidenOption(id: "all-dates", label: "Search all dates", systemImage: "calendar", query: allQ))
+        }
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
+        }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
             headline: query.subject.map { "Decisions · \($0)" } ?? "Decisions",
             periodLabel: periodText,
@@ -665,12 +879,12 @@ enum AskArahEngine {
             caveat: relatedRefs.isEmpty ? nil : "References supply background context; only dated Decision entries confirm decisions.",
             sections: sections,
             hasPendingDraftWarning: input.hasPendingJournalDrafts || input.hasPendingLibraryDrafts,
-            canBroadenSearch: items.isEmpty && (query.period != nil || query.subject != nil)
+            widenOptions: items.isEmpty ? widen : []
         )
     }
 
-    // 6. Find Knowledge Base Reference & Linked Filenames (NEVER reads external file contents!)
-    private static func answerFindReference(query: AskQuery, input: SnapshotInput) -> AskAnswer {
+    // 6. Find Reference & Linked Filenames
+    private static func answerFindReference(query: AskQuery, submittedQuestion: String, input: SnapshotInput) -> AskAnswer {
         let matchingRefs = input.libraryNotes.filter { note in
             matchesSubject(query.subject, texts: [note.title, note.category, note.body])
         }
@@ -685,16 +899,17 @@ enum AskArahEngine {
         if !matchingRefs.isEmpty {
             sections.append(AskAnswerSection(
                 id: "kb-refs",
-                title: "Knowledge Base References (\(matchingRefs.count))",
+                title: "Knowledge Base References",
                 note: matchingRefs.count > 1 ? "Multiple references matched. Choose the one you need." : nil,
                 items: matchingRefs.map { note in
                     AskSourceItem(
                         target: .libraryNote(note.id),
                         badge: note.category,
+                        isException: false,
                         title: note.title,
                         detail: note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? "Reference note"
-                            : String(note.body.replacingOccurrences(of: "\n", with: " ").prefix(90)),
+                            : String(note.body.replacingOccurrences(of: "\n", with: " ").prefix(110)),
                         day: nil
                     )
                 }
@@ -703,12 +918,13 @@ enum AskArahEngine {
         if !matchingFiles.isEmpty {
             sections.append(AskAnswerSection(
                 id: "linked-files",
-                title: "Linked Filenames (\(matchingFiles.count))",
+                title: "Linked Filenames",
                 note: "Arah matches filenames and link notes only — it does not read external file contents or infer contract terms.",
                 items: matchingFiles.map { file in
                     AskSourceItem(
                         target: .linkedFile(file.id),
                         badge: "File",
+                        isException: false,
                         title: file.displayName,
                         detail: file.lastKnownPath,
                         day: nil
@@ -718,102 +934,134 @@ enum AskArahEngine {
         }
 
         let total = matchingRefs.count + matchingFiles.count
-        let summary: String
-        if total == 0 {
-            summary = query.subject.map { "I couldn’t find a reference or linked file matching “\($0)”." }
-                ?? "I couldn’t find any saved Knowledge Base references or linked files."
-        } else {
-            summary = "Found \(matchingRefs.count) Knowledge Base reference\(matchingRefs.count == 1 ? "" : "s") and \(matchingFiles.count) linked file\(matchingFiles.count == 1 ? "" : "s")."
+        let summary = total == 0
+            ? noMatchSummary(kind: "references or linked files", subject: query.subject, periodText: "all years")
+            : "\(matchingRefs.count) reference\(matchingRefs.count == 1 ? "" : "s") · \(matchingFiles.count) linked file\(matchingFiles.count == 1 ? "" : "s")"
+
+        var widen: [AskWidenOption] = []
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Show all references", systemImage: "books.vertical", query: q))
         }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
-            headline: query.subject.map { "Find · \($0)" } ?? "Knowledge Base References",
-            periodLabel: "All years · Saved records only",
+            headline: query.subject.map { "References · \($0)" } ?? "Knowledge Base References",
+            periodLabel: "All years · Saved records",
             summary: summary,
             caveat: "Arah does not read external file contents on disk or OneDrive.",
             sections: sections,
             hasPendingDraftWarning: input.hasPendingLibraryDrafts,
-            canBroadenSearch: total == 0 && query.subject != nil
+            widenOptions: total == 0 ? widen : []
         )
     }
 
-    // 7. Week Summary
-    private static func answerWeekSummary(query: AskQuery, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
-        let range = query.period ?? calendar.weekRange(containing: input.today)
+    // 7. Week / Period Summary (STRICTLY applies subject filter to weekly reflections & next steps too!)
+    private static func answerPeriodSummary(query: AskQuery, submittedQuestion: String, input: SnapshotInput, calendar: PlanningCalendar) -> AskAnswer {
+        let effectiveRange: DateRange? = query.allDates ? nil : (query.period ?? calendar.weekRange(containing: input.today))
 
         let completed = input.tasks.filter {
-            $0.state == .done && !$0.isSkipped &&
-            $0.completedAt.map { range.contains(calendar.localDay(from: $0)) } == true &&
-            matchesSubject(query.subject, texts: [$0.title, $0.details])
+            guard $0.state == .done && !$0.isSkipped else { return false }
+            if let range = effectiveRange {
+                guard $0.completedAt.map({ range.contains(calendar.localDay(from: $0)) }) == true else { return false }
+            }
+            return matchesSubject(query.subject, texts: [$0.title, $0.details])
         }
         let openCommitments = input.tasks.filter {
-            $0.state == .open && !$0.isSkipped &&
-            $0.plannedDay.map { range.contains($0) } == true &&
-            matchesSubject(query.subject, texts: [$0.title, $0.details])
+            guard $0.state == .open && !$0.isSkipped else { return false }
+            if let range = effectiveRange {
+                guard $0.plannedDay.map({ range.contains($0) }) == true else { return false }
+            }
+            return matchesSubject(query.subject, texts: [$0.title, $0.details])
         }
         let decisions = input.entries.filter {
-            $0.type == .decision && range.contains($0.localDay) &&
-            matchesEntry($0, subject: query.subject, input: input)
+            guard $0.type == .decision else { return false }
+            if let range = effectiveRange, !range.contains($0.localDay) { return false }
+            return matchesEntry($0, subject: query.subject, input: input)
         }
         let blockers = input.entries.filter {
-            $0.type == .blocker && range.contains($0.localDay) &&
-            matchesEntry($0, subject: query.subject, input: input)
+            guard $0.type == .blocker else { return false }
+            if let range = effectiveRange, !range.contains($0.localDay) { return false }
+            return matchesEntry($0, subject: query.subject, input: input)
         }
+        // FIX #2: Apply subject filter to weeklyReflection & weeklyNextSteps BEFORE building sections or excerpts!
         let reviewEntries = input.entries.filter {
-            ($0.type == .weeklyReflection || $0.type == .weeklyNextSteps) &&
-            $0.localDay == range.start &&
-            !($0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            guard ($0.type == .weeklyReflection || $0.type == .weeklyNextSteps),
+                  !($0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            else { return false }
+            if let range = effectiveRange {
+                guard $0.localDay == range.start else { return false }
+            }
+            return matchesEntry($0, subject: query.subject, input: input)
         }
 
         var sections: [AskAnswerSection] = []
         if !completed.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "wk-done", title: "Completed Tasks (\(completed.count))", note: nil,
-                items: completed.map { taskItem($0, today: input.today, calendar: calendar) }
-            ))
+            sections.append(AskAnswerSection(id: "wk-done", title: "Completed Tasks", note: nil, items: completed.map { taskItem($0, today: input.today) }))
         }
         if !openCommitments.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "wk-open", title: "Open Commitments (\(openCommitments.count))", note: nil,
-                items: openCommitments.map { taskItem($0, today: input.today, calendar: calendar) }
-            ))
+            sections.append(AskAnswerSection(id: "wk-open", title: "Open Commitments", note: nil, items: openCommitments.map { taskItem($0, today: input.today) }))
         }
         if !decisions.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "wk-decisions", title: "Decisions (\(decisions.count))", note: nil,
-                items: decisions.map { entryItem($0) }
-            ))
+            sections.append(AskAnswerSection(id: "wk-decisions", title: "Decisions", note: nil, items: decisions.map { entryItem($0) }))
         }
         if !blockers.isEmpty {
-            sections.append(AskAnswerSection(
-                id: "wk-blockers", title: "Blockers (\(blockers.count))", note: nil,
-                items: blockers.map { entryItem($0) }
-            ))
+            sections.append(AskAnswerSection(id: "wk-blockers", title: "Blockers", note: nil, items: blockers.map { entryItem($0) }))
         }
         if !reviewEntries.isEmpty {
             sections.append(AskAnswerSection(
-                id: "wk-review", title: "Saved Weekly Review & Next Steps",
+                id: "wk-review",
+                title: "Saved Weekly Review & Next Steps",
                 note: "Recorded facts above are kept separate from your saved reflection and next steps.",
                 items: reviewEntries.map { entryItem($0) }
             ))
         }
 
-        let summary = "\(completed.count) completed · \(openCommitments.count) open · \(decisions.count) decision\(decisions.count == 1 ? "" : "s") · \(blockers.count) blocker\(blockers.count == 1 ? "" : "s")."
+        let periodText = effectiveRange.map {
+            "\(calendar.isoWeek(of: $0.start).label) · \(periodDisplay($0, calendar: calendar))"
+        } ?? "All dates"
+
+        let summary = sections.isEmpty
+            ? noMatchSummary(kind: "records", subject: query.subject, periodText: periodText)
+            : "\(completed.count) completed · \(openCommitments.count) open · \(decisions.count) decision\(decisions.count == 1 ? "" : "s") · \(blockers.count) blocker\(blockers.count == 1 ? "" : "s")"
+
+        var widen: [AskWidenOption] = []
+        if let range = effectiveRange {
+            let prevRange = calendar.weekRange(containing: calendar.addingDays(-7, to: range.start))
+            if prevRange != range {
+                var q = query; q.period = prevRange; q.allDates = false
+                widen.append(AskWidenOption(id: "prev-week", label: "Show previous week", systemImage: "chevron.left", query: q))
+            }
+            var allQ = query; allQ.period = nil; allQ.allDates = true
+            widen.append(AskWidenOption(id: "all-dates", label: "Search all dates", systemImage: "calendar", query: allQ))
+        }
+        if let s = query.subject, !s.isEmpty {
+            var q = query; q.subject = nil
+            widen.append(AskWidenOption(id: "clear-subject", label: "Remove filter “\(s)”", systemImage: "xmark.circle", query: q))
+        }
 
         return AskAnswer(
+            submittedQuestion: submittedQuestion,
             query: query,
-            headline: "Week Summary",
-            periodLabel: "\(calendar.isoWeek(of: range.start).label) · \(periodDisplay(range, calendar: calendar))",
+            headline: query.subject.map { "Summary · \($0)" } ?? (effectiveRange == nil ? "All-Time Summary" : "Week Summary"),
+            periodLabel: periodText,
             summary: summary,
             caveat: nil,
             sections: sections,
             hasPendingDraftWarning: input.hasPendingMorningDrafts || input.hasPendingJournalDrafts,
-            canBroadenSearch: sections.isEmpty && query.subject != nil
+            widenOptions: sections.isEmpty ? widen : []
         )
     }
 
     // MARK: - Helpers
+
+    private static func noMatchSummary(kind: String, subject: String?, periodText: String) -> String {
+        if let s = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            return "No \(kind) matching “\(s)” for \(periodText)."
+        }
+        return "No \(kind) found for \(periodText)."
+    }
 
     private static func matchesSubject(_ subject: String?, texts: [String]) -> Bool {
         guard let subject = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty else {
@@ -837,17 +1085,17 @@ enum AskArahEngine {
         guard let subject = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty else {
             return true
         }
-        if entry.body.localizedCaseInsensitiveContains(subject) { return true }
+        if matchesSubject(subject, texts: [entry.body]) { return true }
         for gid in entry.goalIDs {
             if let g = input.goals.first(where: { $0.id == gid }),
-               g.title.localizedCaseInsensitiveContains(subject) {
+               matchesSubject(subject, texts: [g.title]) {
                 return true
             }
         }
         if let refs = input.entryReferences[entry.id] {
             for rid in refs {
                 if let r = input.libraryNotes.first(where: { $0.id == rid }),
-                   (r.title.localizedCaseInsensitiveContains(subject) || r.category.localizedCaseInsensitiveContains(subject)) {
+                   matchesSubject(subject, texts: [r.title, r.category]) {
                     return true
                 }
             }
@@ -855,11 +1103,12 @@ enum AskArahEngine {
         return false
     }
 
-    private static func taskItem(_ task: TaskItem, today: LocalDay, calendar: PlanningCalendar) -> AskSourceItem {
+    private static func taskItem(_ task: TaskItem, today: LocalDay) -> AskSourceItem {
+        let isOverdue = SchedulingLogic.isOverdue(task, today: today)
         let badge: String
         if task.state == .done {
             badge = "Done"
-        } else if SchedulingLogic.isOverdue(task, today: today) {
+        } else if isOverdue {
             badge = "Overdue"
         } else if task.isPriority {
             badge = "Priority"
@@ -867,12 +1116,13 @@ enum AskArahEngine {
             badge = "Open"
         }
         var parts: [String] = []
-        if let p = task.plannedDay { parts.append("Planned \(p.stringValue)") }
+        if let p = task.plannedDay { parts.append(p.stringValue) }
         if let d = task.dueDay { parts.append("Due \(d.stringValue)") }
         if let t = task.timeLabel { parts.append(t) }
         return AskSourceItem(
             target: .task(task.id),
             badge: badge,
+            isException: isOverdue,
             title: task.title,
             detail: parts.isEmpty ? "Task" : parts.joined(separator: " · "),
             day: task.plannedDay ?? task.dueDay
@@ -880,10 +1130,11 @@ enum AskArahEngine {
     }
 
     private static func entryItem(_ entry: Entry) -> AskSourceItem {
-        let preview = String(entry.body.replacingOccurrences(of: "\n", with: " ").prefix(120))
+        let preview = String(entry.body.replacingOccurrences(of: "\n", with: " ").prefix(140))
         return AskSourceItem(
             target: .entry(entry.id),
             badge: entry.type.displayName,
+            isException: entry.type == .blocker,
             title: preview.isEmpty ? "(Empty)" : preview,
             detail: entry.localDay.stringValue,
             day: entry.localDay
