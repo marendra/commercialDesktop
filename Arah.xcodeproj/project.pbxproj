@@ -18,13 +18,16 @@
 		26E905A8AE30B8E3437247F6 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251569A7E89BAD4F165017AA /* DashboardView.swift */; };
 		2B2222CA0B39F7EB9ADA9B12 /* ArahMenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527E8ECF70FBD93E87BB6B9D /* ArahMenuBarView.swift */; };
 		2ED5C13005C854DFAE64B76D /* LaunchAtLoginService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0A1DD1E9641CE495248EC3 /* LaunchAtLoginService.swift */; };
+		30FB4D8878C19E83BDFC48C8 /* AskArahEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7931AD38392AE7D798ACB813 /* AskArahEngine.swift */; };
 		346EF5D627391FF07547A8F1 /* VoiceSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB17C635ABE097573897446 /* VoiceSpeech.swift */; };
 		3B0C26D22C829269D9DFC42B /* LockLifecycleMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A02BB4EDD893479574B59C /* LockLifecycleMonitor.swift */; };
 		3B1B0919587975D7EC2A50C9 /* ReviewRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */; };
 		3B3791D58D1425A43DE59180 /* SharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37AC1CC1BDB1651AC740A3D6 /* SharedComponents.swift */; };
+		3FE1EF3E1780E15F8152B01F /* AskArahView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28549AAEBCCCAF9F41A9980C /* AskArahView.swift */; };
 		42D9048B5339847E18636C61 /* ArahApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 378E7818041A71BAF0E2BE57 /* ArahApp.swift */; };
 		442C1485D8350D39A39737A4 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 384D428E3B1503F2FE5FE0C3 /* BackupService.swift */; };
 		4EE9548A526291D539043E4C /* AcceptanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B605912B5C50A40019F3A38D /* AcceptanceTests.swift */; };
+		4EF8AB9436403AE38F20DF31 /* AskArahTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F3B63D9637B46D761D861F6 /* AskArahTests.swift */; };
 		516986B457F3F8CEEFFD1ADE /* MainRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62BEDD18894F80B0E3BFBD12 /* MainRootView.swift */; };
 		60BE43C558EC2A71CF7177F8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 24FCB836C96A5A53FB4EE1C4 /* Assets.xcassets */; };
 		6456A97DF04F731671E3CE97 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 273055C84A39CA51FB9D36BC /* KeychainStore.swift */; };
@@ -37,6 +40,7 @@
 		76516FFE82E829F459BD9662 /* DomainAndPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B43BDA18A41D86468D696CC /* DomainAndPersistenceTests.swift */; };
 		7867B466592A4BFC6CC89A6E /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8C27579C6FF135F53E537F6 /* TodayView.swift */; };
 		824024D5C1B63079D79C0C01 /* ReminderNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A182D461678383059F5F10A /* ReminderNotificationService.swift */; };
+		988654AA6C98693EE2BB41D3 /* AskArahSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35650B402CFDEA3E38C86D0F /* AskArahSession.swift */; };
 		A88717CF7A562428F0BB109E /* VoiceReflection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833D795353E1280CF901B809 /* VoiceReflection.swift */; };
 		CCC831EB5B7C1F4C3B9814E7 /* VaultManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA4B1747D727B6FC8F63406 /* VaultManager.swift */; };
 		D61CACBEBB0AB9A1B27179C9 /* JournalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723006FEEAC8D949C0A1F26E /* JournalView.swift */; };
@@ -66,7 +70,9 @@
 		24FCB836C96A5A53FB4EE1C4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		251569A7E89BAD4F165017AA /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		273055C84A39CA51FB9D36BC /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		28549AAEBCCCAF9F41A9980C /* AskArahView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArahView.swift; sourceTree = "<group>"; };
 		2BE38D5B201642BAE3B7F11C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		35650B402CFDEA3E38C86D0F /* AskArahSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArahSession.swift; sourceTree = "<group>"; };
 		378E7818041A71BAF0E2BE57 /* ArahApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArahApp.swift; sourceTree = "<group>"; };
 		37AC1CC1BDB1651AC740A3D6 /* SharedComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedComponents.swift; sourceTree = "<group>"; };
 		384D428E3B1503F2FE5FE0C3 /* BackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupService.swift; sourceTree = "<group>"; };
@@ -78,7 +84,9 @@
 		6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewRegressionTests.swift; sourceTree = "<group>"; };
 		62BEDD18894F80B0E3BFBD12 /* MainRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainRootView.swift; sourceTree = "<group>"; };
 		68E5E1F8D0F878091BE6C120 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		6F3B63D9637B46D761D861F6 /* AskArahTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArahTests.swift; sourceTree = "<group>"; };
 		723006FEEAC8D949C0A1F26E /* JournalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JournalView.swift; sourceTree = "<group>"; };
+		7931AD38392AE7D798ACB813 /* AskArahEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArahEngine.swift; sourceTree = "<group>"; };
 		807C1985195E9527F21E0D53 /* Phase1VerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase1VerificationTests.swift; sourceTree = "<group>"; };
 		833D795353E1280CF901B809 /* VoiceReflection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceReflection.swift; sourceTree = "<group>"; };
 		9025F8304FA5C63AB394CEF9 /* GoalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalsView.swift; sourceTree = "<group>"; };
@@ -133,6 +141,7 @@
 		1F61D2027CCDF27BB77FFCF6 /* Domain */ = {
 			isa = PBXGroup;
 			children = (
+				7931AD38392AE7D798ACB813 /* AskArahEngine.swift */,
 				CE411C65A922C3CBD6969263 /* DomainLogic.swift */,
 				68E5E1F8D0F878091BE6C120 /* Models.swift */,
 				F45E745DA1B92017E73B380F /* PlanningCalendar.swift */,
@@ -156,6 +165,7 @@
 				DE7687FE300F870EFB5A064C /* AppStore.swift */,
 				378E7818041A71BAF0E2BE57 /* ArahApp.swift */,
 				9FEB115715376A18FD2AB65B /* ArahShortcuts.swift */,
+				35650B402CFDEA3E38C86D0F /* AskArahSession.swift */,
 				833D795353E1280CF901B809 /* VoiceReflection.swift */,
 			);
 			path = App;
@@ -185,6 +195,7 @@
 			isa = PBXGroup;
 			children = (
 				B605912B5C50A40019F3A38D /* AcceptanceTests.swift */,
+				6F3B63D9637B46D761D861F6 /* AskArahTests.swift */,
 				9B43BDA18A41D86468D696CC /* DomainAndPersistenceTests.swift */,
 				807C1985195E9527F21E0D53 /* Phase1VerificationTests.swift */,
 				6002F209A0AB008AED6F6654 /* ReviewRegressionTests.swift */,
@@ -197,6 +208,7 @@
 			isa = PBXGroup;
 			children = (
 				527E8ECF70FBD93E87BB6B9D /* ArahMenuBarView.swift */,
+				28549AAEBCCCAF9F41A9980C /* AskArahView.swift */,
 				251569A7E89BAD4F165017AA /* DashboardView.swift */,
 				9EAFB02D333DA537D9EAF9AF /* EditorSheets.swift */,
 				9025F8304FA5C63AB394CEF9 /* GoalsView.swift */,
@@ -338,6 +350,9 @@
 				42D9048B5339847E18636C61 /* ArahApp.swift in Sources */,
 				2B2222CA0B39F7EB9ADA9B12 /* ArahMenuBarView.swift in Sources */,
 				1DDED2EE2E0FE6BA53E1D77C /* ArahShortcuts.swift in Sources */,
+				30FB4D8878C19E83BDFC48C8 /* AskArahEngine.swift in Sources */,
+				988654AA6C98693EE2BB41D3 /* AskArahSession.swift in Sources */,
+				3FE1EF3E1780E15F8152B01F /* AskArahView.swift in Sources */,
 				442C1485D8350D39A39737A4 /* BackupService.swift in Sources */,
 				26E905A8AE30B8E3437247F6 /* DashboardView.swift in Sources */,
 				71826DBF7EE183047D40BEF5 /* DomainLogic.swift in Sources */,
@@ -376,6 +391,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4EE9548A526291D539043E4C /* AcceptanceTests.swift in Sources */,
+				4EF8AB9436403AE38F20DF31 /* AskArahTests.swift in Sources */,
 				76516FFE82E829F459BD9662 /* DomainAndPersistenceTests.swift in Sources */,
 				05B453E194F7886F2146D75E /* Phase1VerificationTests.swift in Sources */,
 				3B1B0919587975D7EC2A50C9 /* ReviewRegressionTests.swift in Sources */,

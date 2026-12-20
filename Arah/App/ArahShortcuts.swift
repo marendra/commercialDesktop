@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 enum ArahRoute: Sendable {
-    case reflection, journal, task, weekly
+    case reflection, journal, task, weekly, ask, askPriorities, askDecisions, askGoals
 }
 
 // Siri can run before the first window appears. Only keep a destination, never user content.
@@ -42,15 +42,29 @@ extension AppStore {
               !showRestoreBackupSheet, !showExportBackupSheet else { return }
         refreshTodayIfCrossedMidnight()
         switch route {
-        case .reflection: presentVoice()
+        case .reflection:
+            guard askArah == nil else { return }
+            presentVoice()
         case .journal:
+            guard askArah == nil else { return }
             selectedSection = .journal
             requestNewNote()
-        case .task: requestNewTask(plannedDay: todayDay)
+        case .task:
+            guard askArah == nil else { return }
+            requestNewTask(plannedDay: todayDay)
         case .weekly:
+            guard askArah == nil else { return }
             selectedWeekStart = calendar.weekRange(containing: todayDay).start
             weeklyRouteID = UUID()
             selectedSection = .review
+        case .ask:
+            presentAskArah(preset: nil)
+        case .askPriorities:
+            presentAskArah(preset: .prioritiesToday)
+        case .askDecisions:
+            presentAskArah(preset: .decisionsLastWeek)
+        case .askGoals:
+            presentAskArah(preset: .annualGoals)
         }
     }
 
@@ -107,9 +121,53 @@ struct WeeklyReviewIntent: ArahShortcut {
     static let title: LocalizedStringResource = "Open Weekly Review"
     static let route = ArahRoute.weekly
 }
+struct AskArahIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "Ask Arah"
+    static let route = ArahRoute.ask
+}
+struct TodayPrioritiesIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "Today's Priorities in Arah"
+    static let route = ArahRoute.askPriorities
+}
+struct LastWeekDecisionsIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "Last Week's Decisions in Arah"
+    static let route = ArahRoute.askDecisions
+}
+struct GoalProgressIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "Goal Progress in Arah"
+    static let route = ArahRoute.askGoals
+}
 
 struct ArahShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: AskArahIntent(),
+                    phrases: ["Ask \(.applicationName)", "Open questions in \(.applicationName)"],
+                    shortTitle: "Ask Arah", systemImageName: "sparkles")
+        AppShortcut(intent: TodayPrioritiesIntent(),
+                    phrases: ["Show today's priorities in \(.applicationName)"],
+                    shortTitle: "Today's Priorities", systemImageName: "star")
+        AppShortcut(intent: LastWeekDecisionsIntent(),
+                    phrases: ["Show last week's decisions in \(.applicationName)"],
+                    shortTitle: "Last Week's Decisions", systemImageName: "signpost.right")
+        AppShortcut(intent: GoalProgressIntent(),
+                    phrases: ["Show my goals this year in \(.applicationName)"],
+                    shortTitle: "Goal Progress", systemImageName: "target")
         AppShortcut(intent: StartReflectionIntent(),
                     phrases: ["Start my morning reflection in \(.applicationName)", "Morning reflection in \(.applicationName)"],
                     shortTitle: "Morning Reflection", systemImageName: "sun.horizon")

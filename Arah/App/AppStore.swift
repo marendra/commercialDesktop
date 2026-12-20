@@ -98,6 +98,7 @@ final class AppStore {
     var activePointer: ActiveVaultPointer?
     var lockMessage: String?
     var voice: VoiceReflection?
+    var askArah: AskArahSession?
     var pendingVoiceTask: (title: String, day: LocalDay)?
     var pendingShortcut: ArahRoute?
     var loadingSession = false
@@ -353,6 +354,7 @@ final class AppStore {
         }
         isLockInProgress = true
         dismissVoice()
+        dismissAskArah()
         pendingVoiceTask = nil
         pendingShortcut = nil
         loadingSession = false

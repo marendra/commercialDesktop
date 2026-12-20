@@ -96,6 +96,13 @@ struct MainRootView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
+                        store.presentAskArah()
+                    } label: {
+                        Label("Ask Arah", systemImage: "sparkles")
+                    }
+                    .help("Ask Arah (⌘⇧K)")
+
+                    Button {
                         store.showQuickFind = true
                     } label: {
                         Label("Find", systemImage: "magnifyingglass")
@@ -132,6 +139,15 @@ struct MainRootView: View {
                 .onDisappear {
                     if store.voice === capture { store.dismissVoice() }
                     else { capture.clear() }
+                }
+        }
+        .sheet(item: Bindable(store).askArah) { session in
+            AskArahView(session: session)
+                .environment(store)
+                .interactiveDismissDisabled()
+                .onDisappear {
+                    if store.askArah === session { store.dismissAskArah() }
+                    else { session.clear() }
                 }
         }
         .sheet(isPresented: Bindable(store).showExportBackupSheet) {

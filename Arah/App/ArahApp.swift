@@ -102,6 +102,11 @@ struct ArahApp: App {
                     if store.authState == .unlocked { store.showQuickFind = true }
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Button("Ask Arah…") {
+                    if store.authState == .unlocked { store.presentAskArah() }
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
             }
 
             CommandMenu("Navigate") {
