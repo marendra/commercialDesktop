@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 enum ArahRoute: Sendable {
-    case reflection, journal, task, weekly, ask, askPriorities, askDecisions, askGoals
+    case reflection, journal, task, libraryNote, voiceCapture, weekly, ask, askPriorities, askDecisions, askGoals
 }
 
 // Siri can run before the first window appears. Only keep a destination, never user content.
@@ -37,7 +37,7 @@ extension AppStore {
             pendingShortcut = route
             return
         }
-        guard voice == nil, !showNewTaskSheet, !showNewNoteSheet, !showNewLibraryNoteSheet,
+        guard voice == nil, voiceCapture == nil, !showNewTaskSheet, !showNewNoteSheet, !showNewLibraryNoteSheet,
               !showNewGoalSheet, !showQuickFind, editingGoal == nil, editingTask == nil,
               !showRestoreBackupSheet, !showExportBackupSheet else { return }
         refreshTodayIfCrossedMidnight()
@@ -52,6 +52,13 @@ extension AppStore {
         case .task:
             guard askArah == nil else { return }
             requestNewTask(plannedDay: todayDay)
+        case .libraryNote:
+            guard askArah == nil else { return }
+            selectedSection = .library
+            requestNewLibraryNote()
+        case .voiceCapture:
+            guard askArah == nil else { return }
+            presentVoiceCapture()
         case .weekly:
             guard askArah == nil else { return }
             selectedWeekStart = calendar.weekRange(containing: todayDay).start
@@ -154,6 +161,23 @@ struct GoalProgressIntent: ArahShortcut {
     static let route = ArahRoute.askGoals
 }
 
+struct NewLibraryNoteIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "New Reference in Arah"
+    static let route = ArahRoute.libraryNote
+}
+struct VoiceCaptureIntent: ArahShortcut {
+    static var openAppWhenRun: Bool { true }
+    @available(macOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    static let title: LocalizedStringResource = "Voice Capture in Arah"
+    static let route = ArahRoute.voiceCapture
+}
+
 struct ArahShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: AskArahIntent(),
@@ -175,6 +199,12 @@ struct ArahShortcuts: AppShortcutsProvider {
                     shortTitle: "New Journal Entry", systemImageName: "book.pages")
         AppShortcut(intent: NewTaskIntent(), phrases: ["New task in \(.applicationName)", "Add a task in \(.applicationName)"],
                     shortTitle: "New Task", systemImageName: "checkmark.circle")
+        AppShortcut(intent: NewLibraryNoteIntent(),
+                    phrases: ["New reference in \(.applicationName)", "Add a library note in \(.applicationName)"],
+                    shortTitle: "New Reference", systemImageName: "books.vertical")
+        AppShortcut(intent: VoiceCaptureIntent(),
+                    phrases: ["Voice capture in \(.applicationName)", "Capture note in \(.applicationName)"],
+                    shortTitle: "Voice Capture", systemImageName: "mic")
         AppShortcut(intent: WeeklyReviewIntent(), phrases: ["Open weekly review in \(.applicationName)"],
                     shortTitle: "Weekly Review", systemImageName: "calendar")
     }

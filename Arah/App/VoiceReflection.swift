@@ -160,6 +160,8 @@ final class VoiceReflection: Identifiable {
 extension AppStore {
     func presentVoice(day: LocalDay? = nil) {
         guard authState == .unlocked, !loadingSession, let vaultID = activePointer?.activeVaultID, voice == nil else { return }
+        dismissVoiceCapture()
+        dismissAskArah()
         refreshTodayIfCrossedMidnight()
         selectedDay = day ?? todayDay
         selectedSection = .today

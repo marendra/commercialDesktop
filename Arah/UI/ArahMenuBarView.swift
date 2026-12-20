@@ -202,6 +202,16 @@ struct ArahMenuBarView: View {
                 }
                 .controlSize(.small)
 
+                Button {
+                    store.presentVoiceCapture()
+                    bringMainWindowFront()
+                } label: {
+                    Image(systemName: "mic")
+                }
+                .buttonStyle(.borderless)
+                .help("Voice Capture (⌘⇧M)")
+                .accessibilityLabel("Voice Capture")
+
                 Spacer()
 
                 Button {

@@ -29,9 +29,9 @@
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record an English reflection only when you press Record. Arah processes audio on this Mac.</string>
+	<string>Record voice notes or reflections only when you press Record. Arah processes audio on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Transcribe your English reflection using on-device recognition. You review the text before saving.</string>
+	<string>Transcribe your voice note, reflection, or question using on-device recognition. You review before saving.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

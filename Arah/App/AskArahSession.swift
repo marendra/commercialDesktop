@@ -399,10 +399,21 @@ extension AppStore {
         )
     }
 
-    func presentAskArah(preset: AskIntent? = nil) {
+    func presentAskArah(preset: AskIntent? = nil, prefillQuestion: String? = nil) {
         guard authState == .unlocked, !loadingSession, let vaultID = activePointer?.activeVaultID else { return }
+        dismissVoice()
+        dismissVoiceCapture()
         refreshTodayIfCrossedMidnight()
         if let existing = askArah, existing.vaultID == vaultID {
+            if let prefillQuestion, !prefillQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                existing.cancelActiveWork()
+                existing.findModeActive = false
+                existing.queryText = prefillQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+                existing.answer = nil
+                existing.localSummary = nil
+                existing.clarificationMessage = nil
+                return
+            }
             if let preset {
                 if preset == .findReference {
                     existing.cancelActiveWork()
@@ -420,6 +431,10 @@ extension AppStore {
         }
         let session = AskArahSession(vaultID: vaultID)
         askArah = session
+        if let prefillQuestion, !prefillQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            session.queryText = prefillQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+            return
+        }
         if let preset {
             if preset == .findReference {
                 session.findModeActive = true

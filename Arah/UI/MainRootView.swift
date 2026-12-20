@@ -96,6 +96,13 @@ struct MainRootView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
+                        store.presentVoiceCapture()
+                    } label: {
+                        Label("Voice Capture", systemImage: "mic")
+                    }
+                    .help("Voice Capture (⌘⇧M)")
+
+                    Button {
                         store.presentAskArah()
                     } label: {
                         Label("Ask Arah", systemImage: "sparkles")
@@ -139,6 +146,15 @@ struct MainRootView: View {
                 .onDisappear {
                     if store.voice === capture { store.dismissVoice() }
                     else { capture.clear() }
+                }
+        }
+        .sheet(item: Bindable(store).voiceCapture) { session in
+            VoiceCaptureView(session: session)
+                .environment(store)
+                .interactiveDismissDisabled()
+                .onDisappear {
+                    if store.voiceCapture === session { store.dismissVoiceCapture() }
+                    else { session.clear() }
                 }
         }
         .sheet(item: Bindable(store).askArah) { session in

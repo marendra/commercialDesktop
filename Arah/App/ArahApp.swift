@@ -107,6 +107,11 @@ struct ArahApp: App {
                     if store.authState == .unlocked { store.presentAskArah() }
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
+
+                Button("Voice Capture…") {
+                    if store.authState == .unlocked { store.presentVoiceCapture() }
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             }
 
             CommandMenu("Navigate") {
