@@ -6,11 +6,40 @@ final class ArahAppDelegate: NSObject, NSApplicationDelegate {
     weak var store: AppStore?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store, store.authState == .unlocked, store.hasPendingOrFailedDrafts else {
-            return .terminateNow
-        }
+        guard let store else { return .terminateNow }
+
+        // Handle locked teardown still writing, locked retained drafts, or unlocked pending/failed edits.
+        let needsCheck = store.isLockTeardownInProgress ||
+            store.hasAnyRetainedUnsavedDrafts ||
+            (store.authState == .unlocked && store.hasPendingOrFailedDrafts)
+
+        guard needsCheck else { return .terminateNow }
 
         Task { @MainActor in
+            // Always wait for any in-flight lock flush before deciding whether quitting is safe.
+            if store.isLockTeardownInProgress {
+                await store.awaitPendingLockWrites()
+            }
+
+            if store.authState != .unlocked {
+                if !store.hasAnyRetainedUnsavedDrafts {
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+                // Never display private draft contents on the lock screen.
+                let count = store.retainedUnsavedDraftTotalCount
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Unsaved Encrypted Edits Pending"
+                alert.informativeText = "\(count) draft edit(s) are still held privately in memory and have not been written to the vault yet. Cancel quitting to unlock and save them, or quit and discard them."
+                alert.addButton(withTitle: "Cancel Quit")
+                alert.addButton(withTitle: "Quit and Discard")
+
+                let response = alert.runModal()
+                sender.reply(toApplicationShouldTerminate: response == .alertSecondButtonReturn)
+                return
+            }
+
             let savedAll = await store.flushDraftsForTermination()
             if savedAll {
                 sender.reply(toApplicationShouldTerminate: true)
@@ -19,15 +48,15 @@ final class ArahAppDelegate: NSObject, NSApplicationDelegate {
 
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Could Not Save Your Latest Edits"
-            alert.informativeText = "Some pending morning or review edits failed to write to the encrypted vault. Cancel quitting to keep editing, retry saving, or quit and discard those unsaved edits."
-            alert.addButton(withTitle: "Retry Save")
+            alert.messageText = "Unsaved Edits Remain"
+            alert.informativeText = "Some morning, review, Journal, or Library edits have not been saved to the encrypted vault yet. Cancel quitting to save or retry them, or quit and discard them."
             alert.addButton(withTitle: "Cancel Quit")
-            alert.addButton(withTitle: "Quit Anyway")
+            alert.addButton(withTitle: "Retry Morning Save")
+            alert.addButton(withTitle: "Quit and Discard")
 
             let response = alert.runModal()
             switch response {
-            case .alertFirstButtonReturn:
+            case .alertSecondButtonReturn:
                 let retried = await store.flushDraftsForTermination()
                 sender.reply(toApplicationShouldTerminate: retried)
             case .alertThirdButtonReturn:
@@ -46,7 +75,7 @@ struct ArahApp: App {
     @State private var store = AppStore()
 
     var body: some Scene {
-        WindowGroup("Arah") {
+        WindowGroup("Arah", id: "main") {
             MainRootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 600)
@@ -95,6 +124,12 @@ struct ArahApp: App {
                     .keyboardShortcut(",", modifiers: .command)
             }
         }
+
+        MenuBarExtra("Arah", systemImage: "safari") {
+            ArahMenuBarView()
+                .environment(store)
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private func navigate(_ section: NavigationSection) {

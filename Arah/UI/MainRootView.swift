@@ -37,8 +37,18 @@ struct MainRootView: View {
     private var unlockedWorkspace: some View {
         NavigationSplitView {
             List(NavigationSection.allCases, selection: Bindable(store).selectedSection) { section in
-                Label(section.rawValue, systemImage: section.systemImage)
-                    .tag(section)
+                HStack {
+                    Label(section.rawValue, systemImage: section.systemImage)
+                    Spacer()
+                    if (section == .journal && !store.journalDrafts.isEmpty) ||
+                       (section == .library && !store.libraryDrafts.isEmpty) {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                            .accessibilityLabel("Unsaved changes")
+                    }
+                }
+                .tag(section)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 240)

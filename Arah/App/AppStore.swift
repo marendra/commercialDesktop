@@ -41,12 +41,14 @@ enum AuthState: Equatable, Sendable {
 
 enum SaveStatus: Equatable, Sendable {
     case saved
+    case unsaved
     case saving
     case failed(String)
 
     var label: String {
         switch self {
         case .saved: return "Saved"
+        case .unsaved: return "Unsaved changes"
         case .saving: return "Saving…"
         case .failed: return "Save failed"
         }
@@ -62,6 +64,23 @@ struct EntryDraft: Equatable, Sendable {
     var body: String
     var goalIDs: [UUID]
     var revision: Int
+}
+
+struct JournalEditDraft: Equatable, Sendable {
+    var body: String
+    var goalIDs: [UUID]
+    var revision: Int
+    var lastError: String?
+}
+
+struct LibraryEditDraft: Equatable, Sendable {
+    var title: String
+    var category: String
+    var body: String
+    var isPinned: Bool
+    var goalIDs: [UUID]
+    var revision: Int
+    var lastError: String?
 }
 
 @MainActor
@@ -108,13 +127,20 @@ final class AppStore {
     // Computed snapshots cached per load
     var progressSnapshots: [UUID: GoalProgressSnapshot] = [:]
 
-    // Draft management (in-memory ONLY; failed drafts are strictly scoped per vault ID)
+    // Draft management (in-memory ONLY; failed/unsaved drafts are strictly scoped per vault ID)
     var drafts: [DraftKey: EntryDraft] = [:]
+    var journalDrafts: [UUID: JournalEditDraft] = [:]
+    var libraryDrafts: [UUID: LibraryEditDraft] = [:]
+    var savingJournalIDs: Set<UUID> = []
+    var savingLibraryIDs: Set<UUID> = []
     var saveStatus: SaveStatus = .saved
     private var debounceTasks: [DraftKey: Task<Void, Never>] = [:]
     private var failedDraftsByVault: [String: [DraftKey: EntryDraft]] = [:]
+    private var retainedJournalDraftsByVault: [String: [UUID: JournalEditDraft]] = [:]
+    private var retainedLibraryDraftsByVault: [String: [UUID: LibraryEditDraft]] = [:]
     private var nextRevision: Int = 1
     private var isLockInProgress = false
+    private var lockTeardownTask: Task<Void, Never>?
 
     // Global feedback & sheets
     var errorMessage: String?
@@ -239,7 +265,7 @@ final class AppStore {
         lockMonitor.start(idleMinutes: preferences.idleLockMinutes)
         await reloadAllData()
 
-        // Only restore failed drafts that originated from THIS exact vault ID.
+        // Only restore retained drafts that originated from THIS exact vault ID.
         if let retained = failedDraftsByVault.removeValue(forKey: pointer.activeVaultID), !retained.isEmpty {
             for (k, d) in retained {
                 drafts[k] = d
@@ -247,6 +273,12 @@ final class AppStore {
             saveStatus = .failed("Unsaved edits for this vault were restored in memory. Click Retry Save.")
         } else {
             saveStatus = .saved
+        }
+        if let jRetained = retainedJournalDraftsByVault.removeValue(forKey: pointer.activeVaultID) {
+            for (id, d) in jRetained { journalDrafts[id] = d }
+        }
+        if let lRetained = retainedLibraryDraftsByVault.removeValue(forKey: pointer.activeVaultID) {
+            for (id, d) in lRetained { libraryDrafts[id] = d }
         }
 
         if let route = pendingNotificationRoute {
@@ -299,15 +331,21 @@ final class AppStore {
 
     /// Immediately obscures UI and dismisses all sensitive sheets BEFORE the first suspension point.
     /// Pending edits are then flushed off-UI to the snapshotted database connection; any failed
-    /// drafts are retained strictly under their originating vault ID in process memory.
+    /// morning/review drafts and any unsaved Journal/Library drafts are retained strictly under
+    /// their originating vault ID in process memory.
     func lock(message: String? = nil) async {
-        guard authState == .unlocked else { return }
+        guard authState == .unlocked else {
+            await awaitPendingLockWrites()
+            return
+        }
         isLockInProgress = true
         sessionGeneration += 1
 
         // 1. Capture private teardown snapshot synchronously before hiding UI.
         let originVaultID = activePointer?.activeVaultID
         let pendingDrafts = drafts
+        let pendingJournal = journalDrafts
+        let pendingLibrary = libraryDrafts
         let dbToClose = database
         let keyToClear = sessionKey
 
@@ -331,6 +369,10 @@ final class AppStore {
         metadata = nil
         progressSnapshots = [:]
         drafts = [:]
+        journalDrafts = [:]
+        libraryDrafts = [:]
+        savingJournalIDs = []
+        savingLibraryIDs = []
         saveStatus = .saved
         selectedGoalID = nil
         selectedLibraryNoteID = nil
@@ -352,39 +394,83 @@ final class AppStore {
         newGoalParentID = nil
         newGoalLevel = nil
 
-        // 3. Flush snapshotted drafts in the background while UI is already obscured.
-        var failedForOrigin: [DraftKey: EntryDraft] = [:]
-        if let dbToClose, !pendingDrafts.isEmpty {
-            for (key, draft) in pendingDrafts {
-                do {
-                    _ = try await dbToClose.upsertUniqueEntry(
-                        localDay: key.day,
-                        type: key.type,
-                        body: draft.body,
-                        goalIDs: draft.goalIDs
-                    )
-                } catch {
-                    failedForOrigin[key] = draft
+        // Retain unsaved Journal/Library drafts privately under their originating vault ID.
+        if let originVaultID {
+            if !pendingJournal.isEmpty {
+                var existing = retainedJournalDraftsByVault[originVaultID] ?? [:]
+                for (id, d) in pendingJournal { existing[id] = d }
+                retainedJournalDraftsByVault[originVaultID] = existing
+            }
+            if !pendingLibrary.isEmpty {
+                var existing = retainedLibraryDraftsByVault[originVaultID] ?? [:]
+                for (id, d) in pendingLibrary { existing[id] = d }
+                retainedLibraryDraftsByVault[originVaultID] = existing
+            }
+        }
+
+        // 3. Flush snapshotted morning/review drafts off-UI while UI is already obscured.
+        // Track the teardown task so termination (⌘Q) always waits for it to finish cleanly.
+        let teardown = Task { @MainActor [weak self] in
+            var failedForOrigin: [DraftKey: EntryDraft] = [:]
+            if let dbToClose, !pendingDrafts.isEmpty {
+                for (key, draft) in pendingDrafts {
+                    do {
+                        _ = try await dbToClose.upsertUniqueEntry(
+                            localDay: key.day,
+                            type: key.type,
+                            body: draft.body,
+                            goalIDs: draft.goalIDs
+                        )
+                    } catch {
+                        failedForOrigin[key] = draft
+                    }
                 }
             }
-        }
 
-        if let originVaultID, !failedForOrigin.isEmpty {
-            var existing = failedDraftsByVault[originVaultID] ?? [:]
-            for (k, d) in failedForOrigin {
-                existing[k] = d
+            if let self, let originVaultID, !failedForOrigin.isEmpty {
+                var existing = self.failedDraftsByVault[originVaultID] ?? [:]
+                for (k, d) in failedForOrigin {
+                    existing[k] = d
+                }
+                self.failedDraftsByVault[originVaultID] = existing
             }
-            failedDraftsByVault[originVaultID] = existing
-        }
 
-        await dbToClose?.close()
-        keyToClear?.clear()
-        isLockInProgress = false
+            await dbToClose?.close()
+            keyToClear?.clear()
+            self?.isLockInProgress = false
+            self?.lockTeardownTask = nil
+        }
+        lockTeardownTask = teardown
+        await teardown.value
+    }
+
+    var isLockTeardownInProgress: Bool {
+        isLockInProgress || lockTeardownTask != nil
+    }
+
+    func awaitPendingLockWrites() async {
+        while let task = lockTeardownTask {
+            await task.value
+        }
+    }
+
+    var hasAnyRetainedUnsavedDrafts: Bool {
+        failedDraftsByVault.values.contains { !$0.isEmpty } ||
+        retainedJournalDraftsByVault.values.contains { !$0.isEmpty } ||
+        retainedLibraryDraftsByVault.values.contains { !$0.isEmpty }
+    }
+
+    var retainedUnsavedDraftTotalCount: Int {
+        failedDraftsByVault.values.reduce(0) { $0 + $1.count } +
+        retainedJournalDraftsByVault.values.reduce(0) { $0 + $1.count } +
+        retainedLibraryDraftsByVault.values.reduce(0) { $0 + $1.count }
     }
 
     /// Used by tests & AppStore diagnostics to inspect vault-scoped retained draft count.
     func retainedFailedDraftCount(for vaultID: String) -> Int {
-        failedDraftsByVault[vaultID]?.count ?? 0
+        (failedDraftsByVault[vaultID]?.count ?? 0) +
+        (retainedJournalDraftsByVault[vaultID]?.count ?? 0) +
+        (retainedLibraryDraftsByVault[vaultID]?.count ?? 0)
     }
 
     // MARK: - Reload & Calendar Refresh
@@ -525,14 +611,151 @@ final class AppStore {
     }
 
     var hasPendingOrFailedDrafts: Bool {
-        !drafts.isEmpty || hasUnsavedFailedDraft
+        !drafts.isEmpty || hasUnsavedFailedDraft || !journalDrafts.isEmpty || !libraryDrafts.isEmpty
+    }
+
+    var hasUnsavedEditorDrafts: Bool {
+        !journalDrafts.isEmpty || !libraryDrafts.isEmpty
     }
 
     /// Flushes all pending drafts before app termination and returns whether every write succeeded.
     func flushDraftsForTermination() async -> Bool {
-        guard authState == .unlocked else { return true }
+        if isLockTeardownInProgress {
+            await awaitPendingLockWrites()
+        }
+        guard authState == .unlocked else {
+            return !hasAnyRetainedUnsavedDrafts
+        }
         await flushAllDrafts()
-        return drafts.isEmpty && !hasUnsavedFailedDraft
+        return drafts.isEmpty && !hasUnsavedFailedDraft && journalDrafts.isEmpty && libraryDrafts.isEmpty
+    }
+
+    // MARK: - Revision-Checked Journal & Library Draft Management
+
+    func journalDraft(for entry: Entry) -> JournalEditDraft {
+        if let d = journalDrafts[entry.id] { return d }
+        return JournalEditDraft(body: entry.body, goalIDs: entry.goalIDs, revision: 0, lastError: nil)
+    }
+
+    func updateJournalDraft(entry: Entry, body: String, goalIDs: [UUID]) {
+        guard authState == .unlocked, !isLockInProgress else { return }
+        if body == entry.body && Set(goalIDs) == Set(entry.goalIDs) {
+            journalDrafts.removeValue(forKey: entry.id)
+            return
+        }
+        let rev = nextRevision
+        nextRevision += 1
+        journalDrafts[entry.id] = JournalEditDraft(body: body, goalIDs: goalIDs, revision: rev, lastError: nil)
+    }
+
+    func discardJournalDraft(entryID: UUID) {
+        journalDrafts.removeValue(forKey: entryID)
+    }
+
+    func journalSaveStatus(for entryID: UUID) -> SaveStatus {
+        if savingJournalIDs.contains(entryID) { return .saving }
+        if let d = journalDrafts[entryID] {
+            if let err = d.lastError { return .failed(err) }
+            return .unsaved
+        }
+        return .saved
+    }
+
+    func saveJournalDraft(for entry: Entry) async {
+        guard let db = database, let snapshot = journalDrafts[entry.id] else { return }
+        let targetRev = snapshot.revision
+        let gen = sessionGeneration
+        savingJournalIDs.insert(entry.id)
+        defer { savingJournalIDs.remove(entry.id) }
+
+        var updated = entry
+        updated.body = snapshot.body
+        updated.goalIDs = snapshot.goalIDs
+        do {
+            let saved = try await db.saveFreeformEntry(updated)
+            guard gen == sessionGeneration else { return }
+            mergeEntry(saved)
+            // Only clear the draft if no newer revision was typed while this save was in flight.
+            if journalDrafts[entry.id]?.revision == targetRev {
+                journalDrafts.removeValue(forKey: entry.id)
+            }
+        } catch {
+            guard gen == sessionGeneration else { return }
+            if var latest = journalDrafts[entry.id] {
+                latest.lastError = error.localizedDescription
+                journalDrafts[entry.id] = latest
+            }
+        }
+    }
+
+    func libraryDraft(for note: LibraryNote) -> LibraryEditDraft {
+        if let d = libraryDrafts[note.id] { return d }
+        return LibraryEditDraft(
+            title: note.title, category: note.category, body: note.body,
+            isPinned: note.isPinned, goalIDs: note.goalIDs, revision: 0, lastError: nil
+        )
+    }
+
+    func updateLibraryDraft(note: LibraryNote, title: String, category: String, body: String, isPinned: Bool, goalIDs: [UUID]) {
+        guard authState == .unlocked, !isLockInProgress else { return }
+        if title == note.title && category == note.category && body == note.body &&
+           isPinned == note.isPinned && Set(goalIDs) == Set(note.goalIDs) {
+            libraryDrafts.removeValue(forKey: note.id)
+            return
+        }
+        let rev = nextRevision
+        nextRevision += 1
+        libraryDrafts[note.id] = LibraryEditDraft(
+            title: title, category: category, body: body,
+            isPinned: isPinned, goalIDs: goalIDs, revision: rev, lastError: nil
+        )
+    }
+
+    func discardLibraryDraft(noteID: UUID) {
+        libraryDrafts.removeValue(forKey: noteID)
+    }
+
+    func librarySaveStatus(for noteID: UUID) -> SaveStatus {
+        if savingLibraryIDs.contains(noteID) { return .saving }
+        if let d = libraryDrafts[noteID] {
+            if let err = d.lastError { return .failed(err) }
+            return .unsaved
+        }
+        return .saved
+    }
+
+    func saveLibraryDraft(for note: LibraryNote) async {
+        guard let db = database, let snapshot = libraryDrafts[note.id] else { return }
+        let targetRev = snapshot.revision
+        let gen = sessionGeneration
+        savingLibraryIDs.insert(note.id)
+        defer { savingLibraryIDs.remove(note.id) }
+
+        var updated = note
+        updated.title = snapshot.title
+        updated.category = snapshot.category
+        updated.body = snapshot.body
+        updated.isPinned = snapshot.isPinned
+        updated.goalIDs = snapshot.goalIDs
+        do {
+            let saved = try await db.saveLibraryNote(updated)
+            guard gen == sessionGeneration else { return }
+            if let idx = libraryNotes.firstIndex(where: { $0.id == saved.id }) {
+                libraryNotes[idx] = saved
+            } else {
+                libraryNotes.insert(saved, at: 0)
+            }
+            // Only clear the draft if no newer revision was typed while this save was in flight.
+            if libraryDrafts[note.id]?.revision == targetRev {
+                libraryDrafts.removeValue(forKey: note.id)
+            }
+        } catch {
+            guard gen == sessionGeneration else { return }
+            if var latest = libraryDrafts[note.id] {
+                latest.lastError = error.localizedDescription
+                libraryDrafts[note.id] = latest
+            }
+        }
     }
 
     private func mergeEntry(_ entry: Entry) {
@@ -778,6 +1001,12 @@ final class AppStore {
     func exportBackup(to destinationURL: URL, passphrase: SensitiveBytes) async throws {
         guard let db = database else { throw SQLCipherError.databaseClosed }
         await flushAllDrafts()
+        if !drafts.isEmpty || hasUnsavedFailedDraft {
+            throw BackupError.pendingUnsavedChanges("One or more morning or review drafts failed to save.")
+        }
+        if !journalDrafts.isEmpty || !libraryDrafts.isEmpty {
+            throw BackupError.pendingUnsavedChanges("Save or discard your open Journal or Library edits first.")
+        }
         try await BackupService.exportBackup(from: db, to: destinationURL, passphrase: passphrase)
         var updatedPrefs = preferences
         updatedPrefs.lastSuccessfulExportAt = clock.now
@@ -787,15 +1016,11 @@ final class AppStore {
 
     func performRestore(from backupURL: URL, passphrase: SensitiveBytes) async throws {
         let existing = activePointer
-        // Require flushing current vault before switching; refuse to switch if writes failed.
+        // Require flushing current vault before switching; refuse to switch if writes failed or edits remain.
         if authState == .unlocked {
             await flushAllDrafts()
-            if hasUnsavedFailedDraft {
-                throw SQLCipherError.sqlFailed(
-                    code: -1,
-                    message: "Save or retry your pending edits before restoring another vault.",
-                    sql: ""
-                )
+            if !drafts.isEmpty || hasUnsavedFailedDraft || !journalDrafts.isEmpty || !libraryDrafts.isEmpty {
+                throw BackupError.pendingUnsavedChanges("Resolve, save, or discard pending edits before restoring another vault.")
             }
         }
         let newPointer = try await Task.detached { [vaultManager] in
@@ -822,8 +1047,8 @@ final class AppStore {
         do {
             if authState == .unlocked {
                 await flushAllDrafts()
-                if hasUnsavedFailedDraft {
-                    errorMessage = "Resolve or retry unsaved edits before rolling back to the previous vault."
+                if !drafts.isEmpty || hasUnsavedFailedDraft || !journalDrafts.isEmpty || !libraryDrafts.isEmpty {
+                    errorMessage = "Resolve, save, or discard unsaved edits before rolling back to the previous vault."
                     return
                 }
                 await lock()

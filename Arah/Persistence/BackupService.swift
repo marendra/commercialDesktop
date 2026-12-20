@@ -3,6 +3,7 @@ import Foundation
 enum BackupError: LocalizedError, Sendable {
     case passphraseTooShort
     case passphraseMismatch
+    case pendingUnsavedChanges(String)
     case destinationWriteFailed(String)
 
     var errorDescription: String? {
@@ -11,6 +12,8 @@ enum BackupError: LocalizedError, Sendable {
             return "Backup passphrase must be at least 12 characters. Consider several random words."
         case .passphraseMismatch:
             return "The two passphrase entries do not match."
+        case .pendingUnsavedChanges(let detail):
+            return "Backup canceled because unsaved edits remain: \(detail) Your previous backup and last export time were not changed."
         case .destinationWriteFailed(let detail):
             return "Could not save backup file: \(detail)"
         }

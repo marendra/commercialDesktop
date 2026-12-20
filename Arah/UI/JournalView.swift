@@ -7,11 +7,6 @@ struct JournalView: View {
     @State private var goalFilter: UUID? = nil
     @State private var filterByDate = false
     @State private var pickedDate = Date()
-    @State private var editingBody = ""
-    @State private var editingGoalIDs: [UUID] = []
-    @State private var loadedEntryID: UUID?
-    @State private var localSaveStatus: SaveStatus = .saved
-    @State private var isDirty = false
     @State private var pendingSelectionID: UUID?
     @State private var showDiscardAlert = false
 
@@ -32,12 +27,44 @@ struct JournalView: View {
         store.entries.first { $0.id == store.selectedJournalEntryID }
     }
 
+    /// Intercepts selection changes BEFORE mutating `selectedJournalEntryID`
+    /// so "Keep Editing" never moves selection or reloads persisted text.
+    private var selectionBinding: Binding<UUID?> {
+        Binding(
+            get: { store.selectedJournalEntryID },
+            set: { newID in
+                guard newID != store.selectedJournalEntryID else { return }
+                if let currentID = store.selectedJournalEntryID, store.journalDrafts[currentID] != nil {
+                    pendingSelectionID = newID
+                    showDiscardAlert = true
+                } else {
+                    store.selectedJournalEntryID = newID
+                }
+            }
+        )
+    }
+
     var body: some View {
         HSplitView {
             listPane
                 .frame(minWidth: 280, idealWidth: 330, maxWidth: 440)
             editorPane
                 .frame(minWidth: 380)
+        }
+        .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
+            Button("Keep Editing", role: .cancel) {
+                pendingSelectionID = nil
+            }
+            Button("Discard Changes", role: .destructive) {
+                if let currentID = store.selectedJournalEntryID {
+                    store.discardJournalDraft(entryID: currentID)
+                }
+                let target = pendingSelectionID
+                pendingSelectionID = nil
+                store.selectedJournalEntryID = target
+            }
+        } message: {
+            Text("You have unsaved edits in this journal entry. Discard them to switch entries?")
         }
     }
 
@@ -97,18 +124,21 @@ struct JournalView: View {
                     description: Text("Write in Today or click Add Note (⇧⌘N).")
                 )
             } else {
-                List(filteredEntries, selection: Bindable(store).selectedJournalEntryID) { entry in
+                List(filteredEntries, selection: selectionBinding) { entry in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Label(entry.type.displayName, systemImage: entry.type.systemImage)
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.teal)
+                            if store.journalDrafts[entry.id] != nil {
+                                StatusPill(text: "Unsaved", color: .orange)
+                            }
                             Spacer()
                             Text(entry.localDay.stringValue)
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Text(entry.body.isEmpty ? "(Empty)" : entry.body)
+                        Text(store.journalDraft(for: entry).body.isEmpty ? "(Empty)" : store.journalDraft(for: entry).body)
                             .font(.callout)
                             .lineLimit(2)
                     }
@@ -123,6 +153,9 @@ struct JournalView: View {
     @ViewBuilder
     private var editorPane: some View {
         if let entry = selectedEntry {
+            let currentDraft = store.journalDraft(for: entry)
+            let status = store.journalSaveStatus(for: entry.id)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
@@ -139,27 +172,29 @@ struct JournalView: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
 
-                    TextEditor(text: $editingBody)
-                        .font(.body)
-                        .frame(minHeight: 220)
-                        .padding(8)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
-                        .onChange(of: editingBody) { _, _ in
-                            if loadedEntryID == entry.id && editingBody != entry.body {
-                                isDirty = true
-                            }
+                    TextEditor(text: Binding(
+                        get: { store.journalDraft(for: entry).body },
+                        set: { newBody in
+                            let goals = store.journalDraft(for: entry).goalIDs
+                            store.updateJournalDraft(entry: entry, body: newBody, goalIDs: goals)
                         }
+                    ))
+                    .font(.body)
+                    .frame(minHeight: 220)
+                    .padding(8)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Linked Goals").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        GoalChipBar(selectedIDs: editingGoalIDs, allGoals: store.goals) { toggled in
-                            if let idx = editingGoalIDs.firstIndex(of: toggled) {
-                                editingGoalIDs.remove(at: idx)
+                        GoalChipBar(selectedIDs: currentDraft.goalIDs, allGoals: store.goals) { toggled in
+                            var next = currentDraft.goalIDs
+                            if let idx = next.firstIndex(of: toggled) {
+                                next.remove(at: idx)
                             } else {
-                                editingGoalIDs.append(toggled)
+                                next.append(toggled)
                             }
-                            isDirty = true
+                            store.updateJournalDraft(entry: entry, body: currentDraft.body, goalIDs: next)
                         }
                         if !entry.goalIDs.isEmpty {
                             HStack(spacing: 6) {
@@ -176,7 +211,7 @@ struct JournalView: View {
                         }
                     }
 
-                    if case .failed(let message) = localSaveStatus {
+                    if case .failed(let message) = status {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.red)
@@ -184,55 +219,37 @@ struct JournalView: View {
                                 .font(.caption)
                                 .foregroundStyle(.red)
                             Spacer()
-                            Button("Retry") { saveCurrent(entry) }
-                                .controlSize(.small)
+                            Button("Retry") {
+                                Task { await store.saveJournalDraft(for: entry) }
+                            }
+                            .controlSize(.small)
                         }
                         .padding(10)
                         .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
 
                     HStack {
-                        SaveStatusBadge(status: localSaveStatus) {
-                            saveCurrent(entry)
+                        SaveStatusBadge(status: status) {
+                            Task { await store.saveJournalDraft(for: entry) }
                         }
                         Spacer()
+                        if store.journalDrafts[entry.id] != nil {
+                            Button("Revert") {
+                                store.discardJournalDraft(entryID: entry.id)
+                            }
+                            .controlSize(.regular)
+                        }
                         Button("Save Changes") {
-                            saveCurrent(entry)
+                            Task { await store.saveJournalDraft(for: entry) }
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(store.journalDrafts[entry.id] == nil || store.savingJournalIDs.contains(entry.id))
                     }
 
                     Divider()
                     LinkedFilesSection(targetType: .entry, targetID: entry.id)
                 }
                 .padding(24)
-            }
-            .onAppear { syncEditor(entry) }
-            .onChange(of: entry.id) { oldID, newID in
-                guard oldID != newID else { return }
-                if isDirty && loadedEntryID == oldID {
-                    pendingSelectionID = newID
-                    store.selectedJournalEntryID = oldID
-                    showDiscardAlert = true
-                } else {
-                    syncEditor(entry)
-                }
-            }
-            .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
-                Button("Keep Editing", role: .cancel) {
-                    pendingSelectionID = nil
-                }
-                Button("Discard Changes", role: .destructive) {
-                    if let target = pendingSelectionID,
-                       let next = store.entries.first(where: { $0.id == target }) {
-                        pendingSelectionID = nil
-                        isDirty = false
-                        store.selectedJournalEntryID = target
-                        syncEditor(next)
-                    }
-                }
-            } message: {
-                Text("You have unsaved edits in this journal entry. Discard them to switch entries?")
             }
         } else {
             ContentUnavailableView(
@@ -241,29 +258,5 @@ struct JournalView: View {
                 description: Text("Choose a morning reflection, note, or review entry from the list.")
             )
         }
-    }
-
-    private func saveCurrent(_ entry: Entry) {
-        var updated = entry
-        updated.body = editingBody
-        updated.goalIDs = editingGoalIDs
-        localSaveStatus = .saving
-        Task {
-            do {
-                try await store.saveFreeformEntry(updated)
-                isDirty = false
-                localSaveStatus = .saved
-            } catch {
-                localSaveStatus = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    private func syncEditor(_ entry: Entry) {
-        loadedEntryID = entry.id
-        editingBody = entry.body
-        editingGoalIDs = entry.goalIDs
-        isDirty = false
-        localSaveStatus = .saved
     }
 }

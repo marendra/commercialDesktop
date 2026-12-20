@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var confirmDiscardRollback = false
+    @State private var launchStatus: LaunchAtLoginStatus = LaunchAtLoginService.currentStatus
+    @State private var launchError: String?
 
     var body: some View {
         ScrollView {
@@ -97,6 +99,29 @@ struct SettingsView: View {
                     Task { await store.lock() }
                 } label: {
                     Label("Lock Now (⌘L)", systemImage: "lock")
+                }
+
+                Divider()
+
+                Toggle("Launch Arah at login (menu bar companion)", isOn: Binding(
+                    get: { launchStatus == .enabled },
+                    set: { enabled in
+                        launchError = nil
+                        do {
+                            launchStatus = try LaunchAtLoginService.setEnabled(enabled)
+                        } catch {
+                            launchError = error.localizedDescription
+                            launchStatus = LaunchAtLoginService.currentStatus
+                        }
+                    }
+                ))
+                Text("Status: \(launchStatus.label). For reliable Login Items registration, copy signed Arah.app to /Applications before enabling.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let launchError {
+                    Text(launchError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
             }
             .padding(8)

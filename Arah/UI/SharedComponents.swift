@@ -13,6 +13,12 @@ struct SaveStatusBadge: View {
                     .foregroundStyle(.teal)
                 Text("Saved")
                     .foregroundStyle(.secondary)
+            case .unsaved:
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(.orange)
+                Text("Unsaved changes")
+                    .foregroundStyle(.orange)
             case .saving:
                 ProgressView()
                     .controlSize(.mini)

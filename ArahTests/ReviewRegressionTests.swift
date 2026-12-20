@@ -221,4 +221,140 @@ final class ReviewRegressionTests: XCTestCase {
 
         await store.lock()
     }
+
+    // MARK: - REVIEW_2 Regression Tests
+
+    // REVIEW_2 #1: Quitting while locked reports retained failed drafts and waits for lock teardown.
+    func testTerminationCheckWhileLockedReportsRetainedFailedDrafts() async throws {
+        let dir = try makeTempDir("r2-locked-quit")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let day = LocalDay(year: 2027, month: 1, day: 8)
+        let now = cal.date(for: day, minutesOfDay: 8 * 60)
+        let mgr = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore(), calendar: cal, clock: FixedClock(now: now))
+        let (ptr, db, key) = try mgr.createNewVault()
+        let store = AppStore(vaultManager: mgr, calendar: cal, clock: FixedClock(now: now))
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+
+        // Force a failed write on lock
+        store.updateDraft(day: day, type: .morningAchieved, body: "Must not vanish on locked quit", goalIDs: [])
+        await db.close()
+        await store.lock()
+
+        XCTAssertEqual(store.authState, .locked)
+        XCTAssertTrue(store.hasAnyRetainedUnsavedDrafts)
+        let safeToQuit = await store.flushDraftsForTermination()
+        XCTAssertFalse(safeToQuit)
+    }
+
+    // REVIEW_2 #2 & #4: Journal & Library drafts survive navigation, show .unsaved, and stay vault-scoped across lock.
+    func testJournalAndLibraryDraftsSurviveNavigationAndLockVaultScoped() async throws {
+        let dirA = try makeTempDir("r2-vault-a")
+        let dirB = try makeTempDir("r2-vault-b")
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let day = LocalDay(year: 2027, month: 1, day: 9)
+        let now = cal.date(for: day, minutesOfDay: 9 * 60)
+        let mgrA = VaultManager(rootDirectory: dirA, keyStore: InMemoryKeyStore(), calendar: cal, clock: FixedClock(now: now))
+        let mgrB = VaultManager(rootDirectory: dirB, keyStore: InMemoryKeyStore(), calendar: cal, clock: FixedClock(now: now))
+        let (ptrA, dbA, keyA) = try mgrA.createNewVault()
+        let (ptrB, dbB, keyB) = try mgrB.createNewVault()
+
+        let store = AppStore(vaultManager: mgrA, calendar: cal, clock: FixedClock(now: now))
+        await store.completeUnlock(pointer: ptrA, database: dbA, rawKey: keyA, targetGeneration: 1)
+
+        let entry = try await dbA.saveFreeformEntry(Entry(
+            id: UUID(), localDay: day, type: .decision,
+            body: "Original decision", goalIDs: [], createdAt: now, updatedAt: now
+        ))
+        let libNote = try await dbA.saveLibraryNote(LibraryNote(
+            id: UUID(), title: "Original GSA", category: "Client GSA",
+            body: "Original clause", isPinned: false, goalIDs: [], createdAt: now, updatedAt: now
+        ))
+        await store.reloadAllData()
+
+        // Edit both in AppStore without saving yet
+        store.updateJournalDraft(entry: entry, body: "Edited decision", goalIDs: [])
+        store.updateLibraryDraft(note: libNote, title: "Updated GSA", category: "Client GSA", body: "Updated clause", isPinned: true, goalIDs: [])
+        XCTAssertEqual(store.journalSaveStatus(for: entry.id), .unsaved)
+        XCTAssertEqual(store.librarySaveStatus(for: libNote.id), .unsaved)
+
+        // Switch away to Dashboard and back -> drafts remain intact
+        store.selectedSection = .dashboard
+        store.selectedSection = .journal
+        XCTAssertEqual(store.journalDraft(for: entry).body, "Edited decision")
+        XCTAssertEqual(store.libraryDraft(for: libNote).body, "Updated clause")
+
+        // Lock Vault A -> Unlock Vault B -> ZERO drafts leak
+        await store.lock()
+        XCTAssertEqual(store.retainedFailedDraftCount(for: ptrA.activeVaultID), 2)
+        await store.completeUnlock(pointer: ptrB, database: dbB, rawKey: keyB, targetGeneration: 2)
+        XCTAssertTrue(store.journalDrafts.isEmpty)
+        XCTAssertTrue(store.libraryDrafts.isEmpty)
+        await store.lock()
+
+        // Re-unlock Vault A -> both drafts restored intact!
+        let (rePtrA, reDBA, reKeyA) = try mgrA.unlockExistingVault()
+        await store.completeUnlock(pointer: rePtrA, database: reDBA, rawKey: reKeyA, targetGeneration: 3)
+        XCTAssertEqual(store.journalDraft(for: entry).body, "Edited decision")
+        XCTAssertEqual(store.libraryDraft(for: libNote).title, "Updated GSA")
+
+        // Save both cleanly -> status becomes .saved and drafts clear
+        await store.saveJournalDraft(for: entry)
+        await store.saveLibraryDraft(for: libNote)
+        XCTAssertEqual(store.journalSaveStatus(for: entry.id), .saved)
+        XCTAssertEqual(store.librarySaveStatus(for: libNote.id), .saved)
+        XCTAssertTrue(store.journalDrafts.isEmpty)
+        XCTAssertTrue(store.libraryDrafts.isEmpty)
+        await store.lock()
+    }
+
+    // REVIEW_2 #3: Backup export MUST fail and leave previous backup & timestamp untouched when unsaved drafts remain.
+    func testBackupExportBlockedWhenUnsavedEditsRemain() async throws {
+        let dir = try makeTempDir("r2-export-guard")
+        let backupURL = dir.appendingPathComponent("Arah-guard.arahbackup")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let day = LocalDay(year: 2027, month: 1, day: 10)
+        let now = cal.date(for: day, minutesOfDay: 10 * 60)
+        let mgr = VaultManager(rootDirectory: dir, keyStore: InMemoryKeyStore(), calendar: cal, clock: FixedClock(now: now))
+        let (ptr, db, key) = try mgr.createNewVault()
+        let store = AppStore(vaultManager: mgr, calendar: cal, clock: FixedClock(now: now))
+        await store.completeUnlock(pointer: ptr, database: db, rawKey: key, targetGeneration: 1)
+
+        let libNote = try await db.saveLibraryNote(LibraryNote(
+            id: UUID(), title: "Contract", category: "Contract",
+            body: "v1", isPinned: false, goalIDs: [], createdAt: now, updatedAt: now
+        ))
+        await store.reloadAllData()
+
+        // Create an unsaved Library edit
+        store.updateLibraryDraft(note: libNote, title: "Contract", category: "Contract", body: "v2 unsaved", isPinned: false, goalIDs: [])
+
+        let pass = try BackupService.validateNewPassphrase("kopi arah 'backup' guard!", confirmation: "kopi arah 'backup' guard!")
+        defer { pass.clear() }
+
+        do {
+            try await store.exportBackup(to: backupURL, passphrase: pass)
+            XCTFail("Expected exportBackup to throw BackupError.pendingUnsavedChanges")
+        } catch let error as BackupError {
+            if case .pendingUnsavedChanges = error {
+                // Expected!
+            } else {
+                XCTFail("Unexpected BackupError: \(error)")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertNil(store.preferences.lastSuccessfulExportAt)
+
+        // Now save the draft -> export succeeds and updates timestamp!
+        await store.saveLibraryDraft(for: libNote)
+        try await store.exportBackup(to: backupURL, passphrase: pass)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertNotNil(store.preferences.lastSuccessfulExportAt)
+        await store.lock()
+    }
 }

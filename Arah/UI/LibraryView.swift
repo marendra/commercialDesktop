@@ -8,16 +8,7 @@ struct LibraryView: View {
     @Environment(AppStore.self) private var store
     @State private var searchText = ""
     @State private var selectedCategory = "All"
-
-    @State private var editTitle = ""
-    @State private var editCategory = "Client GSA"
-    @State private var editBody = ""
-    @State private var editPinned = false
-    @State private var editGoalIDs: [UUID] = []
     @State private var confirmDelete = false
-    @State private var loadedNoteID: UUID?
-    @State private var localSaveStatus: SaveStatus = .saved
-    @State private var isDirty = false
     @State private var pendingSelectionID: UUID?
     @State private var showDiscardAlert = false
 
@@ -28,12 +19,13 @@ struct LibraryView: View {
 
     private var filteredNotes: [LibraryNote] {
         store.libraryNotes.filter { note in
-            if selectedCategory != "All" && note.category != selectedCategory { return false }
+            let d = store.libraryDraft(for: note)
+            if selectedCategory != "All" && d.category != selectedCategory && note.category != selectedCategory { return false }
             let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !q.isEmpty {
-                return note.title.localizedCaseInsensitiveContains(q) ||
-                    note.category.localizedCaseInsensitiveContains(q) ||
-                    note.body.localizedCaseInsensitiveContains(q)
+                return d.title.localizedCaseInsensitiveContains(q) ||
+                    d.category.localizedCaseInsensitiveContains(q) ||
+                    d.body.localizedCaseInsensitiveContains(q)
             }
             return true
         }
@@ -43,12 +35,44 @@ struct LibraryView: View {
         store.libraryNotes.first { $0.id == store.selectedLibraryNoteID }
     }
 
+    /// Intercepts selection changes BEFORE mutating `selectedLibraryNoteID`
+    /// so "Keep Editing" never moves selection or reloads persisted text.
+    private var selectionBinding: Binding<UUID?> {
+        Binding(
+            get: { store.selectedLibraryNoteID },
+            set: { newID in
+                guard newID != store.selectedLibraryNoteID else { return }
+                if let currentID = store.selectedLibraryNoteID, store.libraryDrafts[currentID] != nil {
+                    pendingSelectionID = newID
+                    showDiscardAlert = true
+                } else {
+                    store.selectedLibraryNoteID = newID
+                }
+            }
+        )
+    }
+
     var body: some View {
         HSplitView {
             listPane
                 .frame(minWidth: 270, idealWidth: 320, maxWidth: 420)
             editorPane
                 .frame(minWidth: 400)
+        }
+        .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
+            Button("Keep Editing", role: .cancel) {
+                pendingSelectionID = nil
+            }
+            Button("Discard Changes", role: .destructive) {
+                if let currentID = store.selectedLibraryNoteID {
+                    store.discardLibraryDraft(noteID: currentID)
+                }
+                let target = pendingSelectionID
+                pendingSelectionID = nil
+                store.selectedLibraryNoteID = target
+            }
+        } message: {
+            Text("You have unsaved edits in this Library note. Discard them to switch notes?")
         }
     }
 
@@ -101,23 +125,27 @@ struct LibraryView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(filteredNotes, selection: Bindable(store).selectedLibraryNoteID) { note in
+                List(filteredNotes, selection: selectionBinding) { note in
+                    let d = store.libraryDraft(for: note)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 4) {
-                            if note.isPinned {
+                            if d.isPinned {
                                 Image(systemName: "pin.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.teal)
                             }
-                            Text(note.title)
+                            Text(d.title)
                                 .font(.callout.weight(.medium))
                                 .lineLimit(1)
+                            if store.libraryDrafts[note.id] != nil {
+                                StatusPill(text: "Unsaved", color: .orange)
+                            }
                         }
                         HStack {
-                            StatusPill(text: note.category, color: .teal)
+                            StatusPill(text: d.category, color: .teal)
                             Spacer()
-                            if !note.goalIDs.isEmpty {
-                                Text("\(note.goalIDs.count) goal\(note.goalIDs.count == 1 ? "" : "s")")
+                            if !d.goalIDs.isEmpty {
+                                Text("\(d.goalIDs.count) goal\(d.goalIDs.count == 1 ? "" : "s")")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -134,40 +162,54 @@ struct LibraryView: View {
     @ViewBuilder
     private var editorPane: some View {
         if let note = selectedNote {
+            let currentDraft = store.libraryDraft(for: note)
+            let status = store.librarySaveStatus(for: note.id)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 10) {
-                        TextField("Title", text: $editTitle)
-                            .font(.title2.weight(.semibold))
-                            .textFieldStyle(.plain)
-                            .onChange(of: editTitle) { _, _ in
-                                if loadedNoteID == note.id && editTitle != note.title { isDirty = true }
+                        TextField("Title", text: Binding(
+                            get: { store.libraryDraft(for: note).title },
+                            set: { val in
+                                let d = store.libraryDraft(for: note)
+                                store.updateLibraryDraft(note: note, title: val, category: d.category, body: d.body, isPinned: d.isPinned, goalIDs: d.goalIDs)
                             }
-                        Toggle(isOn: $editPinned) {
-                            Label("Pin", systemImage: editPinned ? "pin.fill" : "pin")
+                        ))
+                        .font(.title2.weight(.semibold))
+                        .textFieldStyle(.plain)
+
+                        Toggle(isOn: Binding(
+                            get: { store.libraryDraft(for: note).isPinned },
+                            set: { val in
+                                let d = store.libraryDraft(for: note)
+                                store.updateLibraryDraft(note: note, title: d.title, category: d.category, body: d.body, isPinned: val, goalIDs: d.goalIDs)
+                            }
+                        )) {
+                            Label("Pin", systemImage: currentDraft.isPinned ? "pin.fill" : "pin")
                         }
                         .toggleStyle(.button)
                         .controlSize(.small)
-                        .onChange(of: editPinned) { _, _ in
-                            if loadedNoteID == note.id && editPinned != note.isPinned { isDirty = true }
-                        }
                     }
 
                     HStack(spacing: 12) {
                         Text("Category:")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("Category (e.g. Client GSA)", text: $editCategory)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 180)
-                            .onChange(of: editCategory) { _, _ in
-                                if loadedNoteID == note.id && editCategory != note.category { isDirty = true }
+                        TextField("Category (e.g. Client GSA)", text: Binding(
+                            get: { store.libraryDraft(for: note).category },
+                            set: { val in
+                                let d = store.libraryDraft(for: note)
+                                store.updateLibraryDraft(note: note, title: d.title, category: val, body: d.body, isPinned: d.isPinned, goalIDs: d.goalIDs)
                             }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 180)
+
                         Menu("Presets") {
                             ForEach(LibraryCategoryPresets.defaults, id: \.self) { preset in
                                 Button(preset) {
-                                    editCategory = preset
-                                    isDirty = true
+                                    let d = store.libraryDraft(for: note)
+                                    store.updateLibraryDraft(note: note, title: d.title, category: preset, body: d.body, isPinned: d.isPinned, goalIDs: d.goalIDs)
                                 }
                             }
                         }
@@ -178,27 +220,31 @@ struct LibraryView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    TextEditor(text: $editBody)
-                        .font(.body)
-                        .frame(minHeight: 240)
-                        .padding(8)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
-                        .onChange(of: editBody) { _, _ in
-                            if loadedNoteID == note.id && editBody != note.body { isDirty = true }
+                    TextEditor(text: Binding(
+                        get: { store.libraryDraft(for: note).body },
+                        set: { val in
+                            let d = store.libraryDraft(for: note)
+                            store.updateLibraryDraft(note: note, title: d.title, category: d.category, body: val, isPinned: d.isPinned, goalIDs: d.goalIDs)
                         }
+                    ))
+                    .font(.body)
+                    .frame(minHeight: 240)
+                    .padding(8)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.22), lineWidth: 1))
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Linked Goals (accessible across every year)")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        AllYearsGoalChipBar(selectedIDs: editGoalIDs, allGoals: store.goals) { toggled in
-                            if let idx = editGoalIDs.firstIndex(of: toggled) {
-                                editGoalIDs.remove(at: idx)
+                        AllYearsGoalChipBar(selectedIDs: currentDraft.goalIDs, allGoals: store.goals) { toggled in
+                            var next = currentDraft.goalIDs
+                            if let idx = next.firstIndex(of: toggled) {
+                                next.remove(at: idx)
                             } else {
-                                editGoalIDs.append(toggled)
+                                next.append(toggled)
                             }
-                            isDirty = true
+                            store.updateLibraryDraft(note: note, title: currentDraft.title, category: currentDraft.category, body: currentDraft.body, isPinned: currentDraft.isPinned, goalIDs: next)
                         }
                         if !note.goalIDs.isEmpty {
                             HStack(spacing: 8) {
@@ -215,7 +261,7 @@ struct LibraryView: View {
                         }
                     }
 
-                    if case .failed(let message) = localSaveStatus {
+                    if case .failed(let message) = status {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.red)
@@ -223,8 +269,10 @@ struct LibraryView: View {
                                 .font(.caption)
                                 .foregroundStyle(.red)
                             Spacer()
-                            Button("Retry") { saveCurrent(note) }
-                                .controlSize(.small)
+                            Button("Retry") {
+                                Task { await store.saveLibraryDraft(for: note) }
+                            }
+                            .controlSize(.small)
                         }
                         .padding(10)
                         .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
@@ -234,14 +282,20 @@ struct LibraryView: View {
                         Button("Delete Note", role: .destructive) {
                             confirmDelete = true
                         }
-                        SaveStatusBadge(status: localSaveStatus) {
-                            saveCurrent(note)
+                        SaveStatusBadge(status: status) {
+                            Task { await store.saveLibraryDraft(for: note) }
                         }
                         Spacer()
+                        if store.libraryDrafts[note.id] != nil {
+                            Button("Revert") {
+                                store.discardLibraryDraft(noteID: note.id)
+                            }
+                        }
                         Button("Save Note") {
-                            saveCurrent(note)
+                            Task { await store.saveLibraryDraft(for: note) }
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(store.libraryDrafts[note.id] == nil || store.savingLibraryIDs.contains(note.id))
                     }
 
                     Divider()
@@ -249,36 +303,10 @@ struct LibraryView: View {
                 }
                 .padding(24)
             }
-            .onAppear { sync(note) }
-            .onChange(of: note.id) { oldID, newID in
-                guard oldID != newID else { return }
-                if isDirty && loadedNoteID == oldID {
-                    pendingSelectionID = newID
-                    store.selectedLibraryNoteID = oldID
-                    showDiscardAlert = true
-                } else {
-                    sync(note)
-                }
-            }
-            .alert("Unsaved Changes", isPresented: $showDiscardAlert) {
-                Button("Keep Editing", role: .cancel) {
-                    pendingSelectionID = nil
-                }
-                Button("Discard Changes", role: .destructive) {
-                    if let target = pendingSelectionID,
-                       let next = store.libraryNotes.first(where: { $0.id == target }) {
-                        pendingSelectionID = nil
-                        isDirty = false
-                        store.selectedLibraryNoteID = target
-                        sync(next)
-                    }
-                }
-            } message: {
-                Text("You have unsaved edits in this Library note. Discard them to switch notes?")
-            }
             .alert("Delete Library Note?", isPresented: $confirmDelete) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
+                    store.discardLibraryDraft(noteID: note.id)
                     Task { await store.deleteLibraryNote(id: note.id) }
                 }
             } message: {
@@ -291,36 +319,6 @@ struct LibraryView: View {
                 description: Text("Reference notes stay accessible across every year's goals — great for client GSAs, contracts, pricing, and playbooks.")
             )
         }
-    }
-
-    private func saveCurrent(_ note: LibraryNote) {
-        var updated = note
-        updated.title = editTitle
-        updated.category = editCategory
-        updated.body = editBody
-        updated.isPinned = editPinned
-        updated.goalIDs = editGoalIDs
-        localSaveStatus = .saving
-        Task {
-            do {
-                try await store.saveLibraryNote(updated)
-                isDirty = false
-                localSaveStatus = .saved
-            } catch {
-                localSaveStatus = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    private func sync(_ note: LibraryNote) {
-        loadedNoteID = note.id
-        editTitle = note.title
-        editCategory = note.category
-        editBody = note.body
-        editPinned = note.isPinned
-        editGoalIDs = note.goalIDs
-        isDirty = false
-        localSaveStatus = .saved
     }
 }
 
